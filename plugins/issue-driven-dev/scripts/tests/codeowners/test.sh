@@ -123,6 +123,12 @@ assert_true "idd-all asks before its own push, and stops when told to" '[ "$(gre
 
 assert_eq "… and both checks of that step take the person's word" 2 "$(grep -c -- '+--person-agreed} ${PRC_' "$SKILL")"
 
+echo "codeowners: which reason a person's agreement answers"
+owner_reason() { python3 -I -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import codeowners; print(codeowners.for_an_owner(sys.argv[2]))' "$HERE/../../lib" "$1"; }
+assert_eq "an owner of a changed path" True "$(owner_reason "the default branch has .github/CODEOWNERS with an owner for a.py: opening the pull request would request a review from a person")"
+assert_eq "the reason a run of 7.2.0 stored" True "$(owner_reason "the default branch has .github/CODEOWNERS: opening the pull request would request a review from a person")"
+assert_eq "a file that cannot be judged" False "$(owner_reason "the default branch has CODEOWNERS, and it is not UTF-8: whether opening the pull request would request a review from a person is not known")"
+
 echo "codeowners: what cannot be read asks, and says which step"
 unread() { assert_eq "$1: ask" ask "$STATUS"; assert_grep "$1: the reason says so" "$2" "$REASON"; }
 fake_git() { # the git command that fails

@@ -128,8 +128,9 @@ def changed_paths(cwd, base, sha):
 
 
 def for_an_owner(reason):
-    """True when the reason is that a changed path has an owner: the one a person's agreement answers."""
-    return bool(re.match(r"the default branch has \S+" + WITH_OWNER, reason))
+    """True when the reason is that a changed path has an owner: the one a person's agreement answers. The reason up to 7.2.0,
+    which a stored rest run can still hold, named the file alone."""
+    return bool(re.match(rf"the default branch has \S+(?:{WITH_OWNER}|: opening )", reason))
 
 
 def shown(path):
