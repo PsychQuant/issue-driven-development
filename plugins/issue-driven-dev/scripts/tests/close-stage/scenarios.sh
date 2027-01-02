@@ -3235,7 +3235,7 @@ m.state_lock = spy
 with contextlib.redirect_stdout(io.StringIO()):
     m.cmd_init(["--cwd", cwd, "--repo", repo, "--issue", n, "--path", "PR", "--requested-path", "PR", "--interaction", "unattended",
                 "--branch", "b", "--default", "main", "--review", "no", "--in-chain", "no", "--stop", "exhaustive-blocking", "--merged-branch", "delete",
-                "--rest-root", "none", "--rest-token", "none"])
+                "--rest-root", "none", "--rest-token", "none", "--questions", "unavailable"])
 init_locks = len(taken)
 import json
 p = m.state_path(cwd, n); st = json.load(open(p))
