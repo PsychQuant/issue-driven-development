@@ -196,6 +196,10 @@ mkdir -p "$W/.claude/worktrees/rest-7"; diagnosed; is "a rest run, which names n
 diagnosed $'## Problem\n\n<details>\n\nlog\n\n</details>'; is "a body idd-update does not write" 0 unchanged
 printf '\nmore' >> "$S/body"; is "… after an edit of it" 1 body-changed
 diagnosed $'## Problem\n\n<details>\n\nlog\n\n</details>\n\n## Current Status\n\nold'; is "… with a Current Status in it that has no seal" 0 unchanged
+# a body with a summary on top and the rest in one fold (#352) is one idd-update writes
+diagnosed $'## 摘要\n\n- **問題**：x\n\n<details>\n<summary>原文與細節</summary>\n\n'"$ORIGINAL"$'\n\n</details>'; is "a body with its details in a fold" 0 unchanged
+assert_grep "… idd-update wrote its status below the fold" "## Current Status" "$(cat "$S/body")"
+printf '\nmore' >> "$S/body"; is "… and what a person adds below it is seen" 1 status-changed
 # an audit block that stood below Current Status moves up when idd-update runs (#791): no word of it changes
 SIBS=$'### Linked-Context Siblings Filed\n\nFiled: #8'
 diagnosed "$ORIGINAL"$'\n\n---\n\n## Current Status\n\n**Phase**: created\n\n'"$SIBS"; is "idd-update moved an audit block up" 0 unchanged

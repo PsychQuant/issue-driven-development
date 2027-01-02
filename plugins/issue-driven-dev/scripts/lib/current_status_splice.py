@@ -13,7 +13,8 @@ ways to write one are many (#413 verify). The anchor is the first level-2 headin
 What stands above it is kept verbatim, without the blank lines and the thematic break right above it; without an
 anchor the whole body is kept. The two are joined with one blank line, so the last line of the body never becomes a
 setext heading. A body with a carriage return outside CRLF, or with an HTML block in the part that is kept, is not
-changed at all: where GitHub ends such a block cannot be told from CommonMark. The result is parsed again, and it is written only when the joined block is a level-2 heading
+changed at all: where GitHub ends such a block cannot be told from CommonMark. The one exception is a whole fold, as
+idd-issue writes around the details of an issue (#352, folds below). The result is parsed again, and it is written only when the joined block is a level-2 heading
 `Current Status` of its own, the only one, at the line where it was joined: otherwise (the body ends inside a code
 block or an HTML comment, for example) nothing is printed.
 
@@ -52,6 +53,7 @@ SEAL_RE = re.compile(r"<!-- idd:status sha256=([0-9a-f]{64}) -->")
 MARK_RE = re.compile(r"<!-- idd:status-changed sha256=([0-9a-f]{64}) -->")
 PHASE_RE = re.compile(r"\*\*Phase\*\*: *([a-z-]+)(?!\S)")
 ONE_LINE_COMMENT = re.compile(r"<!--(?!-?>)(?:(?!--)[^\n])*-->")
+FOLD_OPEN = re.compile(r"<details>\n<summary>[^<>\n]+</summary>")   # #352: how the fold of an issue body opens
 
 
 def parse(text):
@@ -134,6 +136,24 @@ def text_digest(lines):
 
 def seal_line(line):
     return SEAL_RE.fullmatch(line.strip()) or MARK_RE.fullmatch(line.strip())
+
+
+def folds(tokens, end):
+    """The HTML blocks of every whole fold above line `end` (#352): `<details>` and `<summary>…</summary>` on two lines, a
+    blank line, and below the text a `</details>` with a blank line after it, all at the top level. Such a pair ends for
+    GitHub where it ends here. One that opens in another way or is not closed above `end` is not in the list, and neither
+    is any other HTML inside one (another <details>, a tag), so the caller still finds that."""
+    found, opened = [], None
+    for tok in tokens:
+        if tok.type != "html_block" or tok.level != 0 or tok.map[0] >= end:
+            continue
+        text = tok.content.strip()
+        if opened is None and FOLD_OPEN.fullmatch(text):
+            opened = tok
+        elif opened is not None and text == "</details>":
+            found += [opened, tok]
+            opened = None
+    return found
 
 
 def status_block(tokens, plain, anchor):
@@ -261,9 +281,14 @@ def splice(body, status, marked=True):
         head += ([""] if head else []) + lines[start:end]
     # HTML (<details>, <div>, a comment) in the part that is kept: GitHub's rendering of it does not follow CommonMark's
     # blocks (a blank line ends an html_block, not the <details> GitHub shows), so where it ends cannot be told here.
-    # Nothing is written then: the only HTML IDD writes into a body is a one-line comment, and a person looks at one that has it (#413 verify).
+    # Nothing is written then, and a person looks at the body (#413 verify). The HTML IDD itself writes into a body is not
+    # in the way: a one-line comment, and the whole fold around the details of the issue (#352).
+    whole = folds(tokens, m)
+
     def html_in_kept(toks):
         for tok in toks:
+            if any(tok is part for part in whole):
+                continue
             if tok.map and tok.map[0] >= m and not any(a <= tok.map[0] < b for a, b in audits):
                 continue
             # a comment that is whole on one line ends there for GitHub too: `/idd-edit --correct` leaves such markers
@@ -275,7 +300,9 @@ def splice(body, status, marked=True):
         return False
     if html_in_kept(tokens):
         print("current_status_splice: the part of the body above Current Status has HTML (<details>, <div>, a comment, in "
-              "a block or inline) — body not changed, since where it ends cannot be told; a person looks at it", file=sys.stderr)
+              "a block or inline) — body not changed, since where it ends cannot be told; a person looks at it. Only a whole "
+              "fold is no obstacle: <details> and <summary>…</summary> on two lines, a blank line, text without HTML, a "
+              "blank line, </details>, a blank line", file=sys.stderr)
         return 3, ""
     status_lines = status.rstrip("\n").split("\n")
     own = next((i for i, l in enumerate(status_lines) if l.strip() == "## Current Status"), None)
