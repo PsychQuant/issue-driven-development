@@ -4,7 +4,8 @@
 #
 # gh is a stub on PATH that answers the REST reads from $FX/<n>.json and $FX/<n>.comments.json. check-existing-work.sh
 # has a suite of its own; here it is a stub in a copy of scripts/, which prints $FX/work.json, except in the last part,
-# where the real one runs against a real origin.
+# where the real one runs against a real origin. The gate is the real actionability-gate.sh, except in the rows that ask
+# what issue-group.py makes of its answer.
 # spectra-scenario: idd-all-issue-group / One issue of the group cannot go / what is asked of each issue of a group
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,7 +37,8 @@ esac
 SHIM
 chmod +x "$W/bin/gh"; export PATH="$W/bin:$PATH"
 
-cp -R "$SCRIPTS/lib" "$SCRIPTS/issue-group.py" "$SCRIPTS/tracker-check.py" "$W/copy/"
+cp -R "$SCRIPTS/lib" "$SCRIPTS/issue-group.py" "$SCRIPTS/tracker-check.py" "$SCRIPTS/actionability-gate.sh" \
+  "$SCRIPTS/block-values.py" "$SCRIPTS/latest-diagnosis.py" "$W/copy/"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$FX/work.args"\ncat "$FX/work.json" 2>/dev/null; exit "$(cat "$FX/work.rc" 2>/dev/null || echo 0)"\n' > "$W/copy/check-existing-work.sh"
 
 # issue <n> [state] [label] [Blocking entry] [tier] [type] — an issue with a Diagnosis by the owner
@@ -112,7 +114,8 @@ fresh; issue 82 open "" "(none)" "Plan"; diagnosed
 assert_eq "Simple and Plan: the group goes" "0|3" "$RC|$(printf '%s\n' "$OUT" | grep -c ': go$')"
 fresh; issue 82 open parking-lot; diagnosed; held_row "a parked issue" 82 "group #82: held back — the actionability gate withholds it (parking-lot-label)"
 fresh; issue 8 open "" "waits for #99"; diagnosed; held_row "a blocked issue" 8 "group #8: held back — the actionability gate withholds it (blocking-nonempty)"
-assert_eq "… the entry follows between the raw marks, indented" $'raw<<<\n  │ - waits for #99\n>>>raw' "$(printf '%s\n' "$OUT" | sed -n '/^raw<<<$/,/^>>>raw$/p')"
+assert_eq "… the entry follows between the raw marks, as the gate printed it" $'raw<<<\n  │ \n  │ - waits for #99\n>>>raw' "$(printf '%s\n' "$OUT" | sed -n '/^raw<<<$/,/^>>>raw$/p')"
+fresh; issue 8 open parking-lot "waits for #99"; diagnosed; held_row "parked and blocked" 8 "group #8: held back — the actionability gate withholds it (parking-lot-label; blocking-nonempty)"
 fresh; issue 8 open "" $'x\ngroup #82: go'; diagnosed; assert_eq "… and cannot pass for a line of the answer" "1" "$(printf '%s\n' "$OUT" | grep -c '^group #82: ')"
 fresh; issue 82 open "" "(none)" "Simple when triggered"; diagnosed; held_row "a deferred tier" 82 "group #82: held back — the actionability gate withholds it (complexity-deferral-marker)"
 fresh; echo '[]' > "$FX/82.comments.json"; diagnosed; held_row "an issue without a Diagnosis" 82 "group #82: held back — the actionability gate withholds it (complexity-missing)"
@@ -122,9 +125,39 @@ for tier in Spectra SDD-warranted; do
 done
 fresh; issue 82 closed; diagnosed; held_row "an issue that was closed meanwhile" 82 "group #82: held back — it is not open"
 fresh; touch "$FX/82.comments-fail"; diagnosed
-assert_eq "comments that cannot be read hold the group back" "3|1" "$RC|$(line 82 | grep -c 'held back — could not read')"
+assert_eq "comments that cannot be read hold the group back" "3|group #82: held back — the actionability gate could not be evaluated (gate #82: comment fetch failed — gate not evaluated)|group #8: go" "$RC|$(line 82)|$(line 8)"
 fresh; mv "$W/copy/lib/actionability.sh" "$W/gate"; diagnosed; mv "$W/gate" "$W/copy/lib/actionability.sh"
 assert_eq "a missing gate holds every issue back" "3|3" "$RC|$(printf '%s\n' "$OUT" | grep -c 'held back — the actionability gate could not be evaluated')"
+assert_eq "issue-group.py puts no verdict together itself: the gate has one script (#370)" 0 "$(grep -cE 'idd_(actionability_verdict|parse_complexity|blocking_section|diagnosis_type)' "$SCRIPTS/issue-group.py")"
+
+echo "── what it makes of the answer of actionability-gate.sh"
+mv "$W/copy/actionability-gate.sh" "$W/gate"
+# gate EXIT LINE… — the script then answers these lines for #82, and "goes, Simple" for the others
+gate() { local rc="$1"; shift; printf '%s\n' "$@" > "$FX/gate.out"; printf '%s\n' "$rc" > "$FX/gate.rc"; }
+cat > "$W/copy/actionability-gate.sh" <<'SHIM'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FX/gate.args"
+n="${!#}"
+[ "$n" = 82 ] || { printf 'gate #%s: VEXIT=0 TIER=Simple REASONS= TYPE=bug\nraw<<<\n  │ \n  │ \n>>>raw\n' "$n"; exit 0; }
+cat "$FX/gate.out"; echo "FATAL: the reason" >&2; exit "$(cat "$FX/gate.rc")"
+SHIM
+GO='gate #82: VEXIT=0 TIER=Plan REASONS= TYPE=bug'
+fresh; gate 0 "$GO" 'raw<<<' '>>>raw'; diagnosed
+assert_eq "it is asked for each issue, whether it may be implemented now" "0|--repo o/r --implementable 80,--repo o/r --implementable 82,--repo o/r --implementable 8" "$RC|$(paste -sd, - < "$FX/gate.args")"
+fresh; gate 3 'gate #82: VEXIT=1 TIER= REASONS=a-new-reason; complexity-missing TYPE=bug' 'raw<<<' "  │ $GO" '>>>raw'; diagnosed
+held_row "what it withholds is held back, with its own reasons" 82 "group #82: held back — the actionability gate withholds it (a-new-reason; complexity-missing)"
+assert_eq "… and a line of the raw text is no verdict" $'raw<<<\n'"  │ $GO"$'\n>>>raw' "$(printf '%s\n' "$OUT" | sed -n '/^raw<<<$/,/^>>>raw$/p')"
+UNREAD="group #82: held back — the actionability gate could not be evaluated (the reason)"
+fresh; gate 0 'raw<<<' "  │ $GO" '>>>raw'; diagnosed; held_row "no verdict" 82 "$UNREAD"
+fresh; gate 0 "$GO" "$GO"; diagnosed; held_row "two verdicts" 82 "$UNREAD"
+fresh; gate 0 'gate #8: VEXIT=0 TIER=Plan REASONS= TYPE=bug'; diagnosed; held_row "the verdict of another issue" 82 "$UNREAD"
+fresh; gate 0 'gate #82: GROUP=error'; diagnosed; held_row "a line in another form" 82 "$UNREAD"
+fresh; gate 1 "$GO"; diagnosed; held_row "an exit that says it was not evaluated" 82 "$UNREAD"
+fresh; gate 3 "$GO"; diagnosed; held_row "an exit that the line does not explain" 82 "$UNREAD"
+fresh; gate 0 'gate #82: VEXIT=1 TIER=Plan REASONS=blocking-nonempty TYPE=bug'; diagnosed; held_row "… nor the other way round" 82 "$UNREAD"
+rm "$W/copy/actionability-gate.sh"; fresh; diagnosed
+assert_eq "without the script every issue is held back" "3|3" "$RC|$(printf '%s\n' "$OUT" | grep -c 'held back — the actionability gate could not be evaluated')"
+mv "$W/gate" "$W/copy/actionability-gate.sh"
 
 echo "── what a later step hands on"
 S="$W/clone/.claude/.idd/state"; mkdir -p "$S"

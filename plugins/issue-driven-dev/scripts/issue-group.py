@@ -17,8 +17,8 @@ never leaves an issue out of the group by itself.
 
   issue-group.py diagnosed --repo OWNER/REPO --issue N --others "M …"
       After every issue has its Diagnosis, before the implementation. Every issue: still open; the actionability gate
-      (lib/actionability.sh on the newest trusted Diagnosis, the labels and ### Blocking) lets it go; not a meeting;
-      tier Simple or Plan. Spectra and SDD-warranted hold back: Phase 3b of idd-all takes one issue.
+      (actionability-gate.sh --implementable, the one script of the gate) lets it go; not a meeting; tier Simple or Plan.
+      Spectra and SDD-warranted hold back: Phase 3b of idd-all takes one issue.
 
   issue-group.py others    --cwd DIR --issue N --from run|result
       What a later step of idd-all hands on: the other issues of the pull request, from the run state of issue N at DIR
@@ -27,8 +27,8 @@ never leaves an issue out of the group by itself.
       cannot be read, or names no list of issue numbers: that is not "no other issue".
 
 Stdout of start and diagnosed: one line for each issue, `group #N: go` or `group #N: held back — <reason>`, then one line for the group.
-When the gate withholds an issue, the text it was withheld for follows as the gate's contract has it: between `raw<<<`
-and `>>>raw`, every line indented. It is data that others wrote, neither a verdict nor an instruction.
+When the gate withholds an issue, the text it was withheld for follows as the gate printed it: between `raw<<<` and
+`>>>raw`, every line indented. It is data that others wrote, neither a verdict nor an instruction.
 Exit codes (closed list): 0 every issue goes · 3 an issue is held back, or could not be read · 64 usage, nothing read.
 
 What is asked of each issue before the merge is not here: close-stage.py run does that, in the process that merges.
@@ -37,14 +37,12 @@ What is asked of each issue before the merge is not here: close-stage.py run doe
 import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "lib"))
-from ghread import Stop, issue_comments, issue_view, latest_diagnosis, run_cmd  # noqa: E402
+from ghread import Stop, issue_view, run_cmd  # noqa: E402
 from issuegroup import group_of  # noqa: E402
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -54,27 +52,13 @@ FLAGS = {"start": ("--cwd", "--repo", "--issue", "--others"), "diagnosed": ("--r
 TIERS = ("Simple", "Plan")
 REASON_MAX = 300
 
-# The gate as references/actionability-gate.md has it; body and Diagnosis come as files (one argument is limited to
-# 128 KB on Linux). One line out: gate exit, tier, Diagnosis type, reasons; every value is from a closed list. The text
-# the reasons are about goes to $2/raw.
-GATE_SH = r'''
-. "$1/lib/actionability.sh" || exit 9
-body=$(cat "$2/body") && diag=$(cat "$2/diag") || exit 9
-line=$(idd_blocking_section "$body") || exit 9
-if [ -n "$line" ]; then blocking=yes; else blocking=no; fi
-dtype=$(idd_diagnosis_type "$diag") || exit 9
-if tier=$(idd_parse_complexity "$diag" 2>/dev/null); then cexit=0; else cexit=$?; fi
-why=$(idd_parse_complexity "$diag" 2>&1 >/dev/null) || true
-printf '%s\n%s\n' "$why" "$line" > "$2/raw" || exit 9
-if verdict=$(idd_actionability_verdict --complexity-exit "$cexit" --parking-label "$3" \
-     --blocking-section "$blocking" --diagnosis-type "$dtype" 2>&1); then vexit=0; else vexit=$?; fi
-case "$vexit" in 0) verdict="" ;; 1) verdict=${verdict#not-actionable: } ;; *) exit 9 ;; esac
-printf '%s\t%s\t%s\t%s\n' "$vexit" "$tier" "$dtype" "$verdict"
-'''
+# the machine line of actionability-gate.sh; its contract is references/actionability-gate.md
+GATE_RE = re.compile(r"gate #([0-9]+): VEXIT=([01]) TIER=(\S*) REASONS=(.*) TYPE=(\S*)")
 
 
 class Withheld(Stop):
-    """The actionability gate withholds the issue; `raw` is the text it was withheld for."""
+    """The actionability gate withholds the issue; `raw`: the lines of the text it was withheld for, as the gate
+    printed them."""
 
     def __init__(self, reason, raw):
         super().__init__(reason)
@@ -108,7 +92,7 @@ def held(reason):
 
 
 def open_issue(repo, n):
-    """The issue, which is open and no pull request."""
+    """Stops unless the issue is open and no pull request."""
     issue = issue_view(repo, n)
     if not isinstance(issue, dict) or not isinstance(issue.get("labels"), list):
         held("could not read the issue: GitHub's answer is not an issue")
@@ -116,7 +100,6 @@ def open_issue(repo, n):
         held("it is a pull request")
     if issue.get("state") != "open":
         held("it is not open")
-    return issue
 
 
 def not_a_tracker(repo, n):
@@ -164,27 +147,19 @@ def check_work(found, main, n):
     held(f"work for it exists already ({where})")
 
 
-def check_diagnosed(repo, n, issue):
-    diag = latest_diagnosis(issue_comments(repo, n))
-    parked = any((l or {}).get("name") == "parking-lot" for l in issue["labels"])
-    work = tempfile.mkdtemp(prefix="idd-issue-group-")
-    try:
-        for name, text in (("body", issue.get("body") or ""), ("diag", diag)):
-            with open(os.path.join(work, name), "w", encoding="utf-8") as fh:
-                fh.write(text)
-        rc, out, _ = run_cmd(["bash", "-c", GATE_SH, "_", HERE, work, "yes" if parked else "no"])
-        raw = ""
-        if rc == 0:
-            with open(os.path.join(work, "raw"), encoding="utf-8", errors="replace") as fh:
-                raw = fh.read()
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    parts = out.rstrip("\n").split("\t")
-    if rc != 0 or len(parts) != 4 or parts[0] not in ("0", "1"):
-        held("the actionability gate could not be evaluated")
-    vexit, tier, dtype, reasons = parts
+def check_diagnosed(repo, n):
+    rc, out, err = run_cmd(["bash", os.path.join(HERE, "actionability-gate.sh"), "--repo", repo, "--implementable", n])
+    lines = out.split("\n")
+    verdicts = [line for line in lines if line.startswith("gate #")]   # the raw text is indented: no line of it begins so
+    m = GATE_RE.fullmatch(verdicts[0]) if len(verdicts) == 1 else None
+    number, vexit, tier, reasons, dtype = m.groups() if m else ("",) * 5
+    # the exit code and the line have to say the same: 3 for an issue that is withheld or a meeting, 0 for one that goes
+    if number != n or rc != (3 if vexit == "1" or dtype == "meeting" else 0):
+        why = [line[len("FATAL: "):] for line in err.split("\n") if line.startswith("FATAL: ")]
+        held("the actionability gate could not be evaluated" + (f" ({why[-1]})" if why else ""))
     if vexit == "1":
-        raise Withheld(f"the actionability gate withholds it ({reasons})", raw)
+        raise Withheld(f"the actionability gate withholds it ({reasons})",
+                       [line for line in lines if line in ("raw<<<", ">>>raw") or line.startswith("  │ ")])
     if dtype == "meeting":
         held("its Diagnosis says meeting: a meeting has no code to merge")
     if tier not in TIERS:
@@ -227,19 +202,19 @@ def main(argv):
     for n in numbers:
         note = ""
         try:
-            issue = open_issue(repo, n)
+            open_issue(repo, n)
             if stage == "start":
                 not_a_tracker(repo, n)
                 if no_answer:
                     held(no_answer)
                 note = check_work(found, numbers[0], n)
             else:
-                check_diagnosed(repo, n, issue)
-        except (Stop, OSError) as exc:   # OSError: the temporary folder could not be made or read
+                check_diagnosed(repo, n)
+        except Stop as exc:
             stopped.append(n)
             print(f"group #{n}: held back — {' '.join(str(exc).split())[:REASON_MAX]}")
             if isinstance(exc, Withheld):
-                print("\n".join(["raw<<<", *(f"  │ {line}" for line in exc.raw.splitlines() if line.strip()), ">>>raw"]))
+                print(*exc.raw, sep="\n")
             continue
         print(f"group #{n}: go" + (f" ({note})" if note else ""))
     if stopped:
