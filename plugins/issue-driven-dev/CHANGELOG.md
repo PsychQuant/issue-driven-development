@@ -199,14 +199,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the implementation (open, no tracker, no other work, not parked or blocked, tier Simple or Plan), and one
   that cannot go holds the whole group back. A Diagnosis that still holds is not made again, for each issue by itself, and
   one of them without a new Diagnosis stops the group. `/idd-verify #a #b` reads the requirements, attachments, earlier rounds, outside writes and spec
-  declaration of every issue it is given; it read those of the first alone. The requirements reviewer is asked how many requirements of each issue the change addresses. The close stage merges only when every issue is still open,
+  declaration of every issue it is given; it read those of the first alone. With `--pr` the issues you name stay the list, and any other number
+  in the text of the pull request is only asked about; before, it was read as well. The requirements reviewer is asked how many requirements of each issue the change addresses. The close stage merges only when every issue is still open,
   confirmed and untouched by others, the verify report has a section for each with its own complete `Requirements coverage: X/X`, and each has a commit that names it;
   afterwards it confirms that every one is closed. A later run that leaves out an issue whose commits are on the branch,
   `/idd-all #a` alone included, stops at the start and before the merge: take those commits out, or name the issue again.
+  It knows them by a subject that ends with `(#a, #b)`; when #b is only a related issue there, reword the subject.
   A rest run leaves a pull request with such a commit, or with several issues, to a person before it spends a verify. To go on with the
   pull request of a group, give the same command again; its text says so when findings are left. A batch whose issues change the same files names this command at its end.
   Not in a cloud session, not without ralph-loop, not with `--no-pr` or `--in-chain`. Without
-  the flag each issue gets its own pull request, as before. Change `idd-914-one-pr-for-a-named-group`.
+  the flag each issue gets its own pull request, as before. Changes `idd-914-one-pr-for-a-named-group` and `idd-914-fix1`.
 
 ### Changed
 
