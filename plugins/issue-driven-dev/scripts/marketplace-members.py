@@ -167,15 +167,11 @@ class Scan:
         """What the issue's change touched, or None when nothing is narrowed (the six conditions of the docstring):
         {"kept": the candidates it touched, "subject": what was read, "read": the same with the commit ids,
         "tail": why only the local history was read, or ""}."""
-        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):   # an issue number, as scripts/issue-ref.py takes it
-            return None
         if self.market != self.root or any(row[3] is None for row in found):
             return None
         top = git_lines(self.root, ["rev-parse", "--show-toplevel"])
         if not top or os.path.realpath(top[0]) != self.root:
             return None
-        # the merged pull requests that declare the issue, read from GitHub (#816)
-        pulls, pull_files, why = "", set(), ""
         own = None   # the repository the issue lives in, whose R#N counts in the local history too (#993)
         if github_repo is not None:
             try:
@@ -185,6 +181,12 @@ class Scan:
             if own is None:   # with #N alone some of the issue's commits would be left out without a word
                 self.refused = "the repository of the issue is not known; the candidates were not narrowed"
                 return None
+        # an issue number, as scripts/issue-ref.py takes it; after the repository, because a new shell loses both values
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", issue or ""):
+            return None
+        # the merged pull requests that declare the issue, read from GitHub (#816)
+        pulls, pull_files, why = "", set(), ""
+        if own is not None:
             why = "the merged pull requests could not be read"
             try:
                 got = issueprs.lookup(self.root, github_repo, issue, "merged")

@@ -85,7 +85,7 @@ def main(argv):
     if len(args) != 1 or ranged != ("--base" in opts) or ranged and (then is not None or not base or base.startswith("-")):
         return fail(USAGE)
     if repo is not None and issuerefs.owner_repo(repo) is None:
-        return fail(f"--repo '{repo}' is not a repository (OWNER/REPO)")
+        return fail("--repo names no repository (OWNER/REPO); the value is not shown, a URL can hold a credential")
     if not NUMBER.fullmatch(args[0]):
         return fail(f"'{args[0]}' is not an issue number (1 to 9 digits, no leading zero)")
     n = int(args[0])
