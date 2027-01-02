@@ -374,12 +374,20 @@ def input_digests(directory, folder, identity, payloads, evidence):
     ev = folder / "chain-evidence.json"
     require(ev.is_file() and not ev.is_symlink(), "missing canonical chain evidence")
     raw = ev.read_bytes()
-    require(decode(raw.decode("utf-8", errors="strict")) == [evidence[n] for n in sorted(evidence)],
-            "canonical chain requirements inputs changed: evidence")
+    expected_evidence = canonical([evidence[n] for n in sorted(evidence)]) + b"\n"
+    require(raw == expected_evidence, "canonical chain requirements inputs changed: evidence")
     files[ev.name] = digest_bytes(raw)
     context = folder / "context.md"
     require(context.is_file() and not context.is_symlink(), "missing canonical requirements context")
-    files[context.name] = digest_bytes(context.read_bytes())
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+    from review_context import context_blocks, matches_context
+    blocks = context_blocks([(n, payloads[n]["title"], payloads[n]["body"])
+                             for n in identity["code_members"]], expected_evidence.decode("utf-8"))
+    with safe_local_file(context) as f:
+        raw = f.read()
+    require(matches_context(raw.decode("utf-8", errors="strict"), blocks),
+            "canonical chain requirements inputs changed: context differs from frozen sources")
+    files[context.name] = digest_bytes(raw)
     patch = folder / "diff.patch"
     require(patch.is_file() and not patch.is_symlink(), "missing canonical chain diff")
     with safe_local_file(patch) as f:
