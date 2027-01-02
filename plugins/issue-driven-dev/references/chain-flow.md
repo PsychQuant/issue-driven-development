@@ -103,16 +103,16 @@ A chain that was not merged leaves commits of several issues on one branch. `clo
 | The branch of this run | What `start` does |
 |---|---|
 | holds every commit of the earlier chain as it was | takes the issues up |
-| holds none of them and names none of them, or all of them are on the default branch | begins with nothing of them, and says so |
+| holds none of them and names none of them, or all of them are on the default branch | begins with nothing of them, and says so. The records that withheld the branch for them go only when the branch has no commit beyond the default branch: squashed or rebased content is still there |
 | holds a part of them, was rewritten (a rebase, an amend), or has another name; #N became an epic or is none any more; the state cannot be read | stops (exit 3) and says what to do by hand. It deletes nothing |
 
 What taking up means:
 
 - The pull request still names every issue (`Refs`), and the merge still asks every issue.
 - The new verify of #N is about the whole branch, from the merge base to the head, so it reviews a merge of the default branch and the commits of the other issues too. That is the way out when `the branch is behind` stopped the first run. An epic has no verify of its own, so there it is no way out: a person brings the branch up to date, looks at it and merges.
-- A `verified` issue is not run again. Its own report and its run record count as before. It is `open` instead and runs again when its text was changed since (Current Status does not count), when the record of its run is gone, and, for an epic, when its verify is older than 24 hours.
-- A `failed` or `open` issue runs again after #N passed, and its verify begins where its first run began. What waited runs after it, also what #N filed before its own verify failed. People's comments on an issue that waited count from the new run on, which reads them.
-- An epic's list is read anew. An issue that is solved on the branch and is no open child any more ends the chain: a person decides about its commits. What somebody else wrote on the epic during the first run still stops the merge; no later run forgets it.
+- A `verified` issue is not run again. Its own report and its run record count as before. It is `open` instead and runs again when its text was changed since (what `idd-update` writes into Current Status does not count), when it was closed or opened again, when the record of its run is gone, and, for an epic, when its verify is older than 24 hours.
+- A `failed` or `open` issue runs again after #N passed, and its verify begins where its first run began. What waited runs after it, also what #N filed before its own verify failed. People's comments on an issue that waited count from the new run on, which reads them. One that somebody began a branch or a pull request for meanwhile is left out.
+- The list of every epic is read anew, of a nested or a derived one too. An issue that is solved on the branch and is no open child any more, or whose epic is off the list, ends the chain: a person decides about its commits. What somebody else wrote on the epic during the first run still stops the merge; no later run forgets it.
 - An issue whose run died is `failed` with the note `its run did not end`, its branch is withheld until somebody answers for it, and it runs again.
 - With the chain off in the second run (`--no-chain`) nothing more is run. The issues stay in `Refs`, and one that did not pass still stops the merge.
 - A commit that #N's second run makes names #N, as in any run.

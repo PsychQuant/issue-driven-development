@@ -46,7 +46,7 @@ def path_of(cwd, n):
 def new(repo, root, run_id, branch, epic):
     return {"schema": 1, "repo": repo, "root": int(root), "run_id": run_id, "branch": branch,
             "epic": bool(epic),      # the root is an epic: it is not implemented or verified, its children are
-            "epics": [],             # [{issue, since}]: every epic whose list was read; its people count as those of an issue
+            "epics": [],             # [{issue, since, read}]: every epic whose list was read (read: in this run); its people count as those of an issue
             "root_to": "",           # the commit up to which the verify of the root reaches: HEAD when the chain began
             "queue": [],             # [{issue, parent, depth, kind, since}], the next one first
             "seen": [int(root)],     # every issue that was queued, run or left out once

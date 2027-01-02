@@ -268,7 +268,7 @@ def take_up(cwd, repo, n, run, epic):
         st = cs.new(repo, n, run.get("run_id") or "", run.get("branch") or "", epic)
         if old["repo"] != repo or not wait_again(st, old, since):
             return None, ""
-        return st, f"→ Chain: {listed(q['issue'] for q in st['queue'])} waited in an earlier run: it runs after #{n} passed"
+        return st, f"→ Chain: waited in an earlier run: {listed(q['issue'] for q in st['queue'])}"
     which = {m["issue"] for m in old["members"]} | ({last["issue"]} if last else set())
     head, base = git(cwd, "rev-parse", "HEAD"), f"origin/{run.get('default')}"
     log = git(cwd, "log", "--format=%B", f"{base}..{head}")
@@ -276,8 +276,10 @@ def take_up(cwd, repo, n, run, epic):
     made = [b for m in old["members"] for a, b in m["ranges"] if a != b]
     at = made + [c for m in old["members"] + ([last] if last else []) for c in [m["before"], m.get("from") or m["before"]]] \
         + [a for m in old["members"] for a, _ in m["ranges"]]
-    if not named and (all(is_in(cwd, c, base) for c in at) or not any(is_in(cwd, c, head) for c in made or at)):
-        if not any(is_in(cwd, c, head) for c in made):   # what a mark of theirs withheld is not on this branch any more
+    # the run of an issue died: what was committed since is its work, whatever the commits say
+    loose = bool(last) and is_in(cwd, last["from"], head) and git(cwd, "rev-list", "--count", head, f"^{last['from']}", f"^{base}") != "0"
+    if not named and not loose and (all(is_in(cwd, c, base) for c in at) or not any(is_in(cwd, c, head) for c in made or at)):
+        if git(cwd, "rev-list", "--count", f"{base}..{head}") == "0":   # the branch holds nothing of its own, in whatever commit
             for m in which:
                 release(cwd, run.get("branch"), f"#{m}")
                 release(cwd, run.get("branch"), f"#{m} {NO_ANSWER}")
@@ -289,7 +291,7 @@ def take_up(cwd, repo, n, run, epic):
     if wrong:
         raise Stop(f"an earlier run of #{n} left a chain with {listed(which)}, and this run cannot take it up: {wrong}; {by_hand}")
     st = cs.new(repo, n, run.get("run_id") or "", run.get("branch") or "", epic)
-    st["members"], st["epics"] = [dict(m) for m in old["members"]], old["epics"]
+    st["members"], st["epics"] = [dict(m) for m in old["members"]], [{"issue": e["issue"], "since": e["since"]} for e in old["epics"]]
     if last:   # its run died: what it left is its own as far as its commits name it, and nobody answered for it
         end = last["from"]
         for c in git(cwd, "rev-list", "--reverse", "--first-parent", f"{last['from']}..{head}").split():
@@ -310,13 +312,14 @@ def take_up(cwd, repo, n, run, epic):
 
 def wait_again(st, old, since):
     """Queue what waited when the earlier run ended, behind what runs again. Whether it joins is decided anew, so what people
-    wrote counts from this run on. The list of an epic is read again; what other issues filed is not: the manifest that said
-    so is gone. Returns the queue."""
-    again = lambda x: st["epic"] and x.get("kind") == "child"
-    for q in old["queue"] + [x for x in old["left_out"] if x.get("waiting")]:
-        if not again(q) and q["issue"] not in [x["issue"] for x in st["queue"]]:
-            st["queue"].append(dict(entry(q), since=since))
-    st["left_out"] = [x for x in old["left_out"] if not x.get("waiting") and not again(x)]
+    wrote counts from this run on. The list of every epic is read again, so no child is taken from here; what other issues
+    filed is not: the manifest that said so is gone. Returns the queue."""
+    listing = [e["issue"] for e in old["epics"]]
+    again = lambda x: x.get("waiting") or x["issue"] in listing
+    for q in old["queue"] + [x for x in old["left_out"] if again(x)]:
+        if q.get("kind") != "child" and q["issue"] not in [x["issue"] for x in st["queue"]]:
+            st["queue"].append(dict(entry(q), since=since, waited=True))
+    st["left_out"] = [x for x in old["left_out"] if not again(x) and x.get("kind") != "child"]
     st["seen"] = [st["root"]] + [x["issue"] for x in st["members"] + st["queue"] + st["left_out"]]
     return st["queue"]
 
@@ -334,9 +337,14 @@ def doubt(cwd, repo, m, run, epic):
     if rec.get("in_chain") is not True or rec.get("repo") != repo or rec.get("branch") != run.get("branch"):
         return "the record of its run is gone"
     now = body_of(cwd, repo, m["issue"])
-    if not now:
+    rc, out, _ = helper("diagnosis-resume.py", "check", "--repo", repo, "--issue", m["issue"], "--cwd", cwd)
+    found = re.search(r"\bREASON=([a-z-]+)", out)
+    if not now or rc not in (0, 1) or not found:
         raise Stop(f"the text of #{m['issue']} could not be read, so nobody can say whether its verify still holds; run /idd-all again")
-    if now != m.get("body"):
+    # the digest is of the time the outcome was recorded; the Diagnosis says what the body was before the work began
+    if found.group(1) == "closed-before":
+        return "it was closed, or opened again, after its diagnosis"
+    if now != m.get("body") or found.group(1) in ("body-changed", "status-changed", "clarity-open"):
         return "its text was changed after its verify"
     if epic:   # the root has no verify of its own that is newer, and the close stage takes none that is this old
         try:
@@ -454,7 +462,7 @@ def children(st, repo, n, depth, since):
         return why
     # of an earlier run whose commits are merged now: what people wrote on the epic since then still counts
     since_all = min([e["since"] for e in st["epics"] if e["issue"] == n] + [since])
-    st["epics"] = [e for e in st["epics"] if e["issue"] != n] + [{"issue": n, "since": since_all}]
+    st["epics"] = [e for e in st["epics"] if e["issue"] != n] + [{"issue": n, "since": since_all, "read": True}]
     if err.strip():
         leave(st, {"issue": n, "parent": n, "kind": "child"}, "some of its children were not read: " + err.strip()[:200])
     found, now = [], [int(m) for m in out.split()]
@@ -487,7 +495,7 @@ def halt(st, why, short=""):
 
 
 def taken(cwd, repo, n):
-    """Why a child of an epic is not started: a pull request or a branch already has it; '' when none was found."""
+    """Why a child of an epic, or an issue of an earlier run, is not started: a pull request or a branch already has it; '' when none was found."""
     _, out, _ = helper("check-existing-work.sh", "--cwd", cwd, repo, n)
     try:
         found = json.loads(out)["issues"][str(n)]
@@ -545,6 +553,12 @@ def cmd_next(a):
         flight(manifest, st, m)
         print(json.dumps({"do": "run", "issue": m, "args": sub_args(cwd, m, run)}))
         return 0
+    if not st["done"] and not st["halted"]:
+        read = [e["issue"] for e in st["epics"] if e.get("read")]
+        lost = [x for x in st["members"] if x["kind"] == "child" and x["parent"] not in read]
+        if lost:
+            halt(st, f"{listed(x['issue'] for x in lost)} came from the list of {listed({x['parent'] for x in lost})}, which is no open "
+                     "epic of this chain any more, and the branch holds the commits: a person decides")
     st["done"] = True
     write(path, st)
     old = cs.manifest_path(cwd, n)
@@ -581,7 +595,8 @@ def pick(st, cwd, repo, since):
     while st["queue"] and not st["halted"] and not st["done"]:
         q = st["queue"].pop(0)
         m = q["issue"]
-        if not q.get("again") and cs.ran(st) >= cs.MAX_ISSUES:
+        # an epic of an earlier run is read all the same: its children can be on the branch
+        if not q.get("again") and cs.ran(st) >= cs.MAX_ISSUES and m not in [e["issue"] for e in st["epics"]]:
             leave(st, q, f"the limit of {cs.MAX_ISSUES} issues")
             continue
         try:
@@ -599,7 +614,7 @@ def pick(st, cwd, repo, since):
             no = children(st, repo, m, q["depth"], since)
             leave(st, q, f"it is an epic, and its list is not used: {no}" if no else "it is an epic: its children are run, not itself")
         else:
-            no = outsider(repo, m) or (taken(cwd, repo, m) if q["kind"] == "child" and not q.get("again") else "")
+            no = outsider(repo, m) or (taken(cwd, repo, m) if (q["kind"] == "child" or q.get("waited")) and not q.get("again") else "")
             if no:
                 leave(st, q, no)
             else:

@@ -19,5 +19,5 @@
 
 ## 4. 第二次獨立審查之後的修正
 
-- [x] 4.1 `chain` suite 新增 `rerun-doubt` 一組：epic 上別人的話、改過的正文、不在清單上的 child、`open` 之後再跑、超過一天的 verify、等待中的 issue、失效的扣住紀錄、換 clone；驗證：`chain` suite
-- [x] 4.2 [after: 4.1] requirement「The next run of the root takes up a chain that was not merged」：`chain-queue.py start`、`lib/chainstate.py`、`close-stage.py` 的 `chain_parts` 與 reset、`keep-commits.sh` 的訊息；驗證：`chain` suite 的 `rerun-doubt`
+- [x] 4.1 `chain` suite 新增 `rerun-doubt` 與 `rerun-branch` 兩組：epic 上別人的話、改過的正文、不在清單上的 child、`open` 之後再跑、超過一天的 verify、等待中的 issue、失效的扣住紀錄（內容還在時不拿掉）、換 clone、不在清單上的巢狀 epic；驗證：`chain` suite
+- [x] 4.2 [after: 4.1] requirement「The next run of the root takes up a chain that was not merged」：`chain-queue.py start`、`lib/chainstate.py`、`close-stage.py` 的 `chain_parts` 與 reset、`keep-commits.sh` 的訊息；驗證：`chain` suite 的 `rerun-doubt`、`rerun-branch`
