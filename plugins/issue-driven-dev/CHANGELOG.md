@@ -42,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for that run alone, that owners are asked for a review; pull requests that only an owner held back are looked at again. A
   pull request that changes a file with an owner, or waits for a review by a person or a team, is not merged by the run any
   more, also one the run opened itself and whoever agreed: the issue stops at verified. Change `idd-982-codeowners-by-path`.
+- **A repository can leave every merge to a person (#460).** Put `{"auto_merge": false}` into `.claude/.idd/repo.json` on
+  the default branch, for instance because a merge there is a release. `/idd-all` then does all its work, opens the pull
+  request and stops at verified; a direct-commit run keeps its commits in the clone. The file is read from the default
+  branch of `origin`, so it holds on every machine and for everyone, and a branch cannot change it for its own merge: once
+  when the run is recorded, which prints one line, after the verify gate, and right before the merge or the push. No
+  file and no such field change nothing. A file that cannot be used, a misspelled field included, or an `origin` that
+  cannot be read means no merge, with the reason. `/idd-all rest` takes no open pull request over in such a repository and
+  leaves each issue at verified. `/idd-config repo` shows the setting and writes it; the first `git add` needs `-f` where
+  git ignores `.claude/`. `--review` stays the switch for one run.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor

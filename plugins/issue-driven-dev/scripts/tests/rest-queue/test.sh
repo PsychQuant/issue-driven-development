@@ -47,6 +47,9 @@ kept_again() { # label key=JSON (or '') pull request → after that field of #71
   cp "$S/state.json" "$(state_file)"; cp "$G/prs-open.json" "$S/prs-before.json"; [ -z "$2" ] || set_pr 71 "$2"
   assert_eq "kept: $1" "$3" "$(run next 2> /dev/null | jget pr)"; cp "$S/prs-before.json" "$G/prs-open.json"; rm -rf "$(dir_of 7)" "$(dir_of 9)"
 }
+setting_of() { # exit code of repo-settings.py, RUN_REVIEW → RUN_REVIEW|REVIEW_WHY after the block
+  bash -c 'python3() { return '"$1"'; }; sleep() { :; }; CLAUDE_PLUGIN_ROOT=/p; CWD=/c; DEFAULT_BRANCH=main; RUN_REVIEW=$1; eval "$2"; printf "%s|%s" "$RUN_REVIEW" "${REVIEW_WHY:-}"' _ "$2" "$SETTING_SH"
+}
 last3() { tail -3 "$1" | tr '\n' '|' | sed 's/|$//'; }
 recheck_premise() { # ISSUE spec of #5 → the exit code of recheck, and its reason line in $S/err
   new "premise-$1" 5; run start --path PR --review no > /dev/null 2>&1; run next > /dev/null 2>&1; issues "5${2:+:$2}"
@@ -3093,6 +3096,27 @@ run start --path direct-commit --requested-path direct-commit --review no > "$S/
 assert_output_grep "direct-commit: the pull request is listed with the reason" "left for a person: PR #77 — this run is on the direct-commit path, which takes no pull request over" "$S/start.out"
 assert_eq "direct-commit: and next goes on with the issues" "9" "$(run next 2> /dev/null | jget next)"
 
+# ── block: the-repository-setting ──
+echo "── the setting of the repository that leaves merges to a person (#460) ──"
+# spectra-scenario: idd-all-rest / a rest run in a repository that leaves merges to a person / the setting is false
+pr_case setting-hold; open_pr 77 idd/5-x 5; repo_setting '{"auto_merge": false}'; refs_of > "$S/refs-before"
+run start --path PR --review no > "$S/start.out" 2>&1; assert_exit "setting: start begins the run" 0 "$?"
+assert_output_grep "setting: start prints it" "→ Repository setting: auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+refute_output_grep "setting: and does not promise a merge" "is merged and closed" "$S/start.out"
+assert_output_grep "setting: no open pull request is to be taken over" "left for a person: PR #77 — auto_merge is false in .claude/.idd/repo.json on origin/main" "$S/start.out"
+assert_eq "setting: it was read without a fetch into the working tree the run was started in" "$(cat "$S/refs-before")" "$(refs_of)"
+assert_eq "setting: next hands out an issue, not the pull request; its review flag is as the run was started" "9|<missing>|no" "$(nextf next pr review)"
+assert_eq "setting: the pull request is kept for the report" '{"done":true,"left":[{"number":77,"reason":"auto_merge is false in .claude/.idd/repo.json on origin/main"}]}' "$(prs_state)"
+pr_case setting-later; open_pr 77 idd/5-x 5; run start --path PR --review no > "$S/start.out" 2>&1
+assert_output_grep "setting, none: start says so" "→ Repository setting: there is no .claude/.idd/repo.json on origin/main" "$S/start.out"
+repo_setting '{"auto_merge": '
+assert_eq "setting, added after start and not valid: next takes no pull request over" "9|<missing>" "$(nextf next pr)"
+# the setting is no property of the pull request: once it is corrected, a resumed run takes the pull request over
+repo_setting '{"auto_merge": true}'; run record --issue 9 --reason x > /dev/null 2>&1
+run start --path PR --review no --take-over > "$S/start.out" 2>&1
+assert_output_grep "setting, corrected: start of the resumed run has the pull request to take over" "finds a reason not to (1): PR #77 (#5)" "$S/start.out"
+assert_eq "setting, corrected: and next hands it out" "5|77" "$(nextf next pr)"
+
 # ── block: the-pull-requests-left-for-a-person (rows) ──
 # spectra-scenario: idd-all-rest / a pull request a person has to look at / what holds a pull request back
 # name | issue #5 | what the pull request #77 has besides | what is done before start | the reason
@@ -3338,6 +3362,19 @@ yes|yes|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|none|no|$TO_FIX|waits
 yes|no|not_clean|early|yes|$TO_FIX|waits
 EOT
+# #460: what the block before it sets when the repository leaves merges to a person
+for state in clean not_clean "clean, with something a person has to settle"; do
+  TEXT=$(REVIEW_WHY="a setting of this repository leaves every merge to a person" bash -c "$LINE_OF" _ no yes "$state" none yes "{$TO_FIX}" "$LINE_SH" "$MARK_SH")
+  assert_eq "verify line, the repository leaves merges to a person ($state): a later rest run reads" "waits" "$(text_reads "$TEXT")"
+  assert_eq "verify line, the repository leaves merges to a person ($state): it says so once" "1" "$(grep -o 'a setting of this repository' <<< "$TEXT" | grep -c .)"
+  refute_grep "verify line, the repository leaves merges to a person ($state): it does not name --review" "--review" "$TEXT"
+done
+SETTING_SH=$(skill_part repo-setting)
+assert_eq "the block about the setting: a run may merge" "no|" "$(setting_of 0 no)"
+assert_eq "the block about the setting: a person merges" "yes|a setting of this repository leaves every merge to a person" "$(setting_of 3 no)"
+assert_eq "the block about the setting: one failed read is tried again before the text says so for good" "no|" "$(setting_of '$((CALLS++ == 0))' no)"
+assert_eq "the block about the setting: it cannot be read" "yes|the setting of this repository for merges cannot be read" "$(setting_of 1 no)"
+assert_eq "the block about the setting: --review keeps its own words" "yes|" "$(setting_of 3 yes)"
 # the texts of the versions before this change, word for word (idd-all at 6e97ade, idd-all before #392), and those other skills write today
 while IFS='|' read -r want line; do
   assert_eq "earlier text: '$(printf '%s' "$line" | cut -c1-90)…' reads" "$want" "$(text_reads "$line")"

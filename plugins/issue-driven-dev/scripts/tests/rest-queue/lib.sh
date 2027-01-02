@@ -377,6 +377,11 @@ unread() { # label → next exits 3, hands out nothing and records nothing
   assert_eq "unread ($1): next exits 3, hands out nothing, records nothing, and that part of the run is not over" '3||{"done":false,"left":[]}|0' \
     "$rc|$out|$(prs_state)|$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["attempts"]))' "$(state_file)")"
 }
+repo_setting() { # text → .claude/.idd/repo.json with it, in a commit on the default branch of origin (#460)
+  rm -rf "$S/setting"; git clone -q "$T.origin.git" "$S/setting" 2>/dev/null; mkdir -p "$S/setting/.claude/.idd"
+  printf '%s' "$1" > "$S/setting/.claude/.idd/repo.json"; git -C "$S/setting" add -f .claude/.idd/repo.json
+  git -C "$S/setting" commit -q -m setting; git -C "$S/setting" push -q origin main 2>/dev/null
+}
 pr_case() { # name [issue spec of #5] → a scenario with #5 (diagnosed, its premise holds) and #9, and the branch idd/5-x on origin
   new "$1" "${2:-5:diag=premise1}" 9; pr_branch idd/5-x > /dev/null
 }

@@ -1037,7 +1037,7 @@ EOF
 ## 鐵律
 
 - **永不 auto-close**:per-issue close summary 是 IDD 核心紀律,chain mode 也要 user manual `/idd-close #N #M #K`
-- **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate
+- **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate。所以 repo 把合併留給人的設定（`.claude/.idd/repo.json`，#460）在這裡不改變什麼；以後若改成會合併，合併前要照 `scripts/lib/reposettings.py` 讀它
 - **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort。標題沒有英文字母或數字時 slug 是空的,名稱停在 `<root>` 或 `<hash8>`,後面沒有 `-`(#935)
 - **Chain depth + max-issues 是 hard cap**:不可繞過;`max_depth=3` 對每 root subtree 獨立 apply,`max_issues=10` 是 global 總額;超過 cap 的 spawn 仍 file 但不 chain
 - **Verify discipline 不省略**:每個 chained issue 跑完整 6-AI ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)

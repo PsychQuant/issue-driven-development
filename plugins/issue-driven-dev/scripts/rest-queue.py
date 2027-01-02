@@ -39,6 +39,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         person agreed that those owners are asked for a review; only a person's own answer in the conversation is one. A run
         that is resumed keeps it. It answers no other reason of pr-check, and the run merges no pull request that changes a
         file with an owner. Given to a run that has begun, it brings the open pull requests back that only an owner held back.
+        One line says what the repository itself says about merging (.claude/.idd/repo.json on the default branch of origin,
+        #460): when no run merges here, next takes no open pull request over and every issue stops at verified.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -134,6 +136,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import branchname  # noqa: E402  which branch names are an issue's own, as the push asks it (#935)
 import codeowners  # noqa: E402  where a CODEOWNERS file can be (#982)
 import intent  # noqa: E402  open clarity rows, the close stage's reading
+import reposettings  # noqa: E402  does the repository leave merges to a person? (#460), shared with the close stage
 import openpr  # noqa: E402  which open pull request a rest run goes on with (#940), shared with the close stage
 import issuerefs  # noqa: E402  the one definition of "this text references issue N" (#368)
 import configcopy  # noqa: E402  the user's local.json, taken along into the directory of an issue (#856)
@@ -1401,27 +1404,54 @@ def left_before(st, p):
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
+def forget_setting(st):
+    """A start that takes the run over: the setting of the repository (#460) says nothing about a pull request, and it can have
+    been corrected since. What was left for it alone is judged once more, and so is its issue, which next recorded as existing
+    work for that pull request and made no directory for."""
+    prs = st.get("prs") or {}
+    again = {x["setting"]: x["number"] for x in prs.get("left", []) if x.get("setting")}   # issue → its pull request
+    if again:
+        prs.update(done=False, left=[x for x in prs["left"] if not x.get("setting")])
+        st["attempts"] = [x for x in st["attempts"] if x["issue"] not in again or x.get("made") or x.get("pr")
+                          or not str(x.get("reason")).startswith("existing work: ")]
+
+
+def merges_held(cwd, st):
+    """(the word and the reason of reposettings.auto_merge for the default branch of origin now; why no run merges here, or '') (#460). Read in
+    the repository of the existing-work check (check_repo): the one the run was started in is not fetched. Unread when
+    origin cannot be read."""
+    where = check_repo(cwd, st["origin"])
+    with bare_allowed():
+        word, why = reposettings.auto_merge(where, reposettings.fetch(where, st["default"]), st["default"])
+    return word, why, "" if word == reposettings.MERGE else why
+
+
 def next_pr(cwd, top, repo, st, lst):
     """(pull request, its issue, what the attempt keeps of it) for the first open pull request this run takes over now, or
     None when there is none. Every pull request before it that a person is needed for is written into the state with the
     reason as soon as that is known, and no later call judges it again (left_before)."""
-    prs, where = read_prs(repo), None
+    prs, where, held = read_prs(repo), None, None
     me = session_login() if prs else ""
     attempted = {x["issue"] for x in st["attempts"]}
     done = {x.get("pr") for x in st["attempts"]}
     there = {p["number"] for p in prs} - done   # one that is not open any more is nothing to list
     st["prs"]["left"] = [x for x in st["prs"]["left"] if x["number"] in there]
     for p, n, why in sorted_out(st, prs, lst, me):
+        by_setting = False
         if p["number"] in done or left_before(st, p):   # this run had it already: the report says what became of it
             continue
         if not why and n in attempted:
             why = f"this run attempted #{n} already, for another pull request"
+        if not why:   # before anything is read of it: its verify would end at a close stage that merges nothing (#460)
+            held = merges_held(cwd, st)[2] if held is None else held
+            why, by_setting = held, bool(held)
         if not why:
             where = where or check_repo(cwd, st["origin"])
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"], reststate.owners_agreed(st))
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"],
+               **({"setting": n} if by_setting else {})}   # its issue: forget_setting
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1442,15 +1472,15 @@ def owners_agreed_now(st):
                       or not back & {int(n) for n in re.findall(r"#(\d+)", x["reason"])}]
 
 
-def pr_lines(st, repo, lst):
-    """What start says about the open pull requests: read before the run state is written, so that a list that cannot be
+def pr_lines(st, repo, lst, held=""):
+    """What start says about the open pull requests (`held`: why the repository lets no run merge, or ''): read before the run state is written, so that a list that cannot be
     read leaves no run behind."""
     if st.get("prs") is None:
         return ["this run began before rest mode looked at open pull requests: it goes on with the issues, and an issue with a pull request is existing work"]
     if st["prs"]["done"]:
         return ["open pull requests: this run has looked at them already; it goes on with the issues"]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
-    rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
+    rows = [(p, n, left_before(st, p) or why or held) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
@@ -1661,6 +1691,7 @@ def cmd_start(argv):
                        + (f"; a close stage that is already running for #{flight['issue']} is not stopped by it (it read the flag "
                           "when it started)" if flight else ""))
         st["review"] = st["review"] or review
+        forget_setting(st)
     else:
         default = gh_json(["repo", "view", repo, "--json", "defaultBranchRef"],
                           f"the default branch of {repo}").get("defaultBranchRef") or {}
@@ -1674,7 +1705,12 @@ def cmd_start(argv):
         if not reststate.owners_agreed(st):
             owners_agreed_now(st)
         st["codeowners_agreed"] = iso(now())
-    pulls = pr_lines(st, repo, lst)
+    try:
+        setting, said, held = merges_held(cwd, st)
+    except Stop as exc:   # the run begins all the same: next and the close stage read it again
+        setting, said = reposettings.UNREADABLE, str(exc)
+        held = said
+    pulls = pr_lines(st, repo, lst, held)
     token = secrets.token_hex(12)   # printed once, below; the state keeps only its digest
     st["token_digest"] = reststate.digest(token)
     ensure_dirs_ignored(top)   # the directory of each issue is made below the top: git is not to list it there
@@ -1692,7 +1728,9 @@ def cmd_start(argv):
                    "at its next command")
     direct = st["path"] == "direct-commit"
     out.append("review: " + ("yes — every issue stops at verified, nothing is " + ("pushed" if direct else "merged") if st["review"]
+                             else "no — but the repository leaves that to a person: every issue stops at verified (next line)" if held
                              else "no — an issue whose verify is clean is " + ("pushed to the default branch" if direct else "merged") + " and closed"))
+    out.append(reposettings.line(setting, said, top))
     if direct:
         out.append(f"path: direct-commit — no pull request; every issue commits on {one_line(st['default'], 60)} in its own directory, the "
                    "questions of its steps are asked, and the commits of an issue that stops stay in its directory")

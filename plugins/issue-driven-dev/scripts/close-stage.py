@@ -25,6 +25,7 @@ Subcommands
         L is the question list of the run (#918), as run-questions.py begin printed it; the record keeps its path and the
         id of its run. unavailable: the list could not be made, and then the run never merges by itself, as when L cannot
         be read here. none only with --in-chain yes.
+        After the record it prints one line with what the repository says about merging (.claude/.idd/repo.json, #460).
         Every value is required: a value lost between tool calls is a usage
         error (64), never a silent "no" (#392 verify r2 #3).
   gate  --cwd C --repo O/R --issue N --sha SHA [--base SHA] [--run-id ID]
@@ -176,7 +177,9 @@ intent.py decides whether the intent was confirmed and whether anyone else got
 involved; workflows.py decides whether a push to the default branch publishes;
 rendered.py reads GitHub's rendering of a comment, shared with verify-gate.py;
 openpr.py holds the rules for a pull request that was open before the rest run (#940);
-codeowners.py decides whether GitHub would ask an owner named in CODEOWNERS for a review (#982).
+codeowners.py decides whether GitHub would ask an owner named in CODEOWNERS for a review (#982);
+reposettings.py reads the settings of the repository from the default branch of origin (#460): init prints what they say,
+and run merges and pushes nothing when they leave that to a person or cannot be used.
 """
 
 import contextlib
@@ -202,6 +205,7 @@ import runquestions  # noqa: E402  scripts/lib/runquestions.py — the question 
 import codeowners  # noqa: E402  scripts/lib/codeowners.py — would GitHub ask an owner for a review? (#982)
 import codexprobe  # noqa: E402  scripts/lib/codexprobe.py — can the cross-model seat run? (#629)
 import quotaseat  # noqa: E402  scripts/lib/quotaseat.py — the record of a round that lacks only that seat (#890)
+import reposettings  # noqa: E402  scripts/lib/reposettings.py — does the repository leave merges to a person? (#460)
 import workflows  # noqa: E402  scripts/lib/workflows.py — does a push to the default branch publish?
 import rendered  # noqa: E402  scripts/lib/rendered.py
 import branchname  # noqa: E402  scripts/lib/branchname.py — is this a branch of the issue? (#935)
@@ -788,6 +792,16 @@ def ended_here(n, token):
     return ("this folder belongs to a rest run that has not ended (the reason above names the issue it was made for): end "
             "this invocation (no record, no stop, no report). When you named the issue yourself, end that rest run first "
             "(give /idd-all without an issue to resume it, or call rest-queue.py report), or run the issue in another clone")
+
+
+def cmd_init_and_say(argv):
+    """init, and after it one line about the setting of the repository (#460), before the run does anything: it takes no
+    lock and changes neither the record nor the exit code. The close stage reads the setting again by itself."""
+    rc = cmd_init(argv)
+    if rc == 0:
+        cwd = os.path.realpath(raw_flag(argv, "--cwd"))
+        print(reposettings.line(*reposettings.auto_merge_now(cwd, raw_flag(argv, "--default")), cwd))
+    return rc
 
 
 def init_by_place(a, cwd, n, root):
@@ -2488,6 +2502,17 @@ def check_merge_queue(repo, branch):
         raise Stop(f"{branch} uses a merge queue; the close stage merges only directly — merge it through the queue by hand")
 
 
+def check_repo_setting(cwd, default, tip=None, doing="merging"):
+    """Stop unless the repository lets a run merge (#460), as its file says in `tip`, the commit the default branch of
+    origin was just read at; without `tip` origin is read now. Asked when the stage begins, right after the verify gate
+    (whose reason comes first: a person is not to merge a round that failed) and before CI runs, and last of all before the
+    merge or the push."""
+    word, why = reposettings.auto_merge(cwd, tip, default) if tip else reposettings.auto_merge_now(cwd, default)
+    if word != reposettings.MERGE:
+        raise Stop(f"repository setting — {why}: not {doing}; the run stays at verified, and a person "
+                   f"{'merges' if doing == 'merging' else 'pushes'}")
+
+
 def pr_base(cwd, repo, default, sha):
     """Fetch the default branch and check what a merge onto its tip would do; return the tip.
 
@@ -2796,6 +2821,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     rc, gate = judge_report(repo, n, sha, base, since)
     merge_gate(st, rc, gate, sha, accept)
+    check_repo_setting(cwd, default, base)
 
     # Local CI decides; remote checks are waited for only in remote mode. With a local pass they are read once,
     # right before the merge, and reported (capability local-ci-gate: they do not block the merge decision).
@@ -2879,6 +2905,7 @@ def run_pr(st, cwd, repo, n, timeout, grace, partial, guard=None, retry=False, a
 
     held = guard() if guard else None   # the token of the rest run, read again under its lock (#478)
     try:
+        check_repo_setting(cwd, default)   # after the wait for that lock, which can be long
         partial.update({"pr": pr["number"], "pr_url": pr.get("url"), "verified_sha": sha, "reviewed_base": base,
                         "verify_url": gate.get("verify_url"), "ci": ci, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0, "default": default, **remote,
@@ -2992,6 +3019,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
         raise Stop(f"the change edits CI ({', '.join(changed_ci[:3])}) — workflow changes are pushed by a person")
     rc, gate = judge_report(repo, n, head, base, parse_iso(st["created_at"]))
     merge_gate(st, rc, gate, head)
+    check_repo_setting(cwd, default, base, "pushing")
     # Local CI before the push. In remote mode there is no remote result for commits that were never pushed,
     # so the push proceeds and remote CI runs after it (as before #465).
     local = ci_step(cwd, n, st, head, retry, partial, lambda: ci_guardrail(cwd, head, st))
@@ -3020,6 +3048,7 @@ def run_direct(st, cwd, repo, n, partial, guard=None, retry=False):
     check_push_rules(repo, default)   # again, last of all: a rule can be set while local CI runs
     held = guard(act="push", doing="pushing") if guard else None   # the token of the rest run, read again under its lock (#583)
     try:
+        check_repo_setting(cwd, default, doing="pushing")   # and so can this one; after the wait for that lock, which can be long
         partial.update({"verified_sha": head, "push_attempted": True, "push_from": base, "push_to": head, "count": len(commits),
                         "reviewed_base": base, "verify_url": gate.get("verify_url"), "default": default, "local_ci": local,
                         "low_in_scope": gate.get("low_in_scope") or 0})   # what a push found from it reports (earlier_push)
@@ -3968,7 +3997,7 @@ def cmd_pr_check(argv):
     return 0
 
 
-HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
+HANDLERS = {"rest-review": cmd_rest_review, "init": cmd_init_and_say, "reset": cmd_reset, "gate": cmd_gate, "next": cmd_next,
             "place": cmd_place, "push": cmd_push, "handover": cmd_handover,
             "pr-check": cmd_pr_check, "delete-branch": cmd_delete_branch,
             "run": cmd_run, "approval-line": cmd_approval_line, "settle-merge": cmd_settle, "confirm-close": cmd_confirm}
