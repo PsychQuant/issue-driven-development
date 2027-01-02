@@ -295,6 +295,26 @@ assert_exit "GitHub does not render it: exit 3, not a pass" 3 "$RC"
 assert_grep "… and the severities count as not compared" "severity not checked (GitHub did not render the report)" "$(says)"
 report "$FAILV" "$R1" "$R2"; printf '\n```\n| # | Severity | Action |\n|---|---|---|\n| a | b | c | d |\n```\n' >> "$D/master.md"; check; assert_exit "a table quoted in a code block is not read" 0 "$RC"
 
+# A chain review uses canonical rendered verification and its frozen membership.
+CB=1111111111111111111111111111111111111111
+CH=2222222222222222222222222222222222222222
+CS="$D/pr-review-scope.json"
+printf '{"kind":"chain","repo":"o/r","base":"%s","head":"%s","code_members":[7,8],"noncode_members":[9],"held_members":[8]}\n' "$CB" "$CH" > "$CS"
+chain_report() {
+  report "$FAILV" "$R1" "$R2"
+  edit 's/^1 \/ 1 requirements addressed$/1 \/ 2 requirements addressed/'
+  printf '\n**Reviewed**: `%s..%s`\n\nVerified scope: #7, #8\nNon-code members: #9\nHeld members: #8\n\n### #7 — root\n\n**Requirements coverage**: 1/1 addressed\n\n### #8 — child\n\n**Requirements coverage**: 0/1 addressed\n' "$CB" "$CH" >> "$D/master.md"
+}
+chain_check() { vr check --dir "$D" --report "$D/master.md" --repo o/r --rows "$MAP" --expect-base "$CB" --expect-sha "$CH" --chain-review-snapshot "$CS"; }
+chain_report; chain_check
+assert_exit "chain FAIL: all frozen code members accounted for" 0 "$RC"
+chain_report; edit '/^### #8 — child$/d'; chain_check
+assert_exit "chain FAIL: cannot omit member section" 1 "$RC"
+assert_grep "… coverage failure is from chain scope gate" "chain review:" "$ERR"
+chain_report; export GH_DOWN=1; chain_check; unset GH_DOWN
+assert_exit "chain: unavailable canonical render holds report instead of degraded posting" 1 "$RC"
+assert_grep "… requires rendered coverage" "GitHub-rendered all-member coverage" "$ERR"
+
 # spec-example: idd-verify / what the Round check line says
 line() { report "$FAILV" "$R1" "$R2"; check; assert_exit "$1: posted" 0 "$RC"; assert_eq "… with this line" "$2" "$(says)"; }
 echo "I could not read the file." > "$D/codex.md"; line "codex answered without a FINDING line" "Round check: cross-model completed; severity not checked (no FINDING line from codex)"

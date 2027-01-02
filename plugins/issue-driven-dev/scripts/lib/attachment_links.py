@@ -74,19 +74,24 @@ def judge(host, path, issue_host):
     return None
 
 
-def main(argv):
-    if len(argv) != 1:
-        print("usage: attachment_links.py ISSUE_HOST < text", file=sys.stderr)
-        return 2
-    text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    found, issue_host = set(), argv[0].lower()
+def scan(text, issue_host):
+    """Return sorted (normalized URL, verdict) pairs; no network operations."""
+    found, issue_host = set(), issue_host.lower()
     for m in LINK.finditer(text):
         path = re.sub(r"[.,;:!?]\Z", "", m[2])   # one mark of the sentence; a wrong cut is a loud 404
         host = m[1].lower()
         word = judge(host, path, issue_host) if path else None
         if word:
             found.add((f"https://{host}/{path}", word))
-    out = "".join(f"{word} {url}\n" for url, word in sorted(found))
+    return sorted(found)
+
+
+def main(argv):
+    if len(argv) != 1:
+        print("usage: attachment_links.py ISSUE_HOST < text", file=sys.stderr)
+        return 2
+    text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+    out = "".join(f"{word} {url}\n" for url, word in scan(text, argv[0]))
     sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
     return 0
 
