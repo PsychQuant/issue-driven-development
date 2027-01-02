@@ -222,6 +222,8 @@ spelt() { # how → the directory of #5 spelt that way, or nothing when this sys
 }
 push_setup() { new "$1" 5 9; begin; K=$(run_token); D=$(dir_of 5); git -C "$D" checkout -q -b idd/5-x; printf 'w\n' > "$D/w.txt"; git -C "$D" add w.txt; git -C "$D" -c user.email=t@example.test -c user.name=t commit -q -m "w (#5)"; }
 deliver() { FX="$S/fx" IDD_GH="$S/gh/gh" PATH="$S/gh:$PATH" python3 "$HERE/../../deliver.py" "$@" --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x > "$S/out" 2> "$S/err"; echo "$?|$(on_origin)|$(jq -r 'map("\(.draft)") | join(",")' "$S/fx/prs.json" 2> /dev/null || echo none)"; }
+make_ready() { FX="$S/fx" IDD_GH="$S/gh/gh" python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" --base main --pr-title-file "$S/title" --pr-body-file "$1" --ready yes > /dev/null 2>&1; echo "$?|$(jq -r '.[0].draft' "$S/fx/prs.json")"; }
+retry5() { FX="$S/fx" IDD_GH="$S/gh/gh" PATH="$S/gh:$PATH" python3 "$HERE/../../deliver.py" retry --cwd "$D" --repo "$REPO" --issue 5 "$@" > "$S/out" 2> "$S/err"; echo "$?"; }
 on_origin() { git --git-dir "$(origin_of "$T")" rev-parse -q --verify refs/heads/idd/5-x > /dev/null 2>&1 && echo yes || echo no; }
 agreed() { jq -r 'has("codeowners_agreed")' "$(state_file)"; }   # does the state say that a person agreed (#982)
 owners_on_main() { # tree line → origin's main has a CODEOWNERS with that line
@@ -2576,11 +2578,19 @@ assert_exit "push: a draft and ready at once: exits 64" 64 "$?"
 push_setup deliver; K2="$K"; mkdir -p "$S/fx" "$S/gh"; cp "$HERE/../deliver/fake-gh.py" "$S/gh/gh"; chmod +x "$S/gh/gh"; echo "A title" > "$S/fx/title"
 git -C "$D" config user.email 1+me@users.noreply.github.com; git -C "$D" config user.name me
 git -C "$D" -c core.editor=true commit -q --amend --no-edit --reset-author
-assert_eq "deliver, without the token of the run: exits 4, nothing leaves" "4|no|none" "$(deliver stop --path PR --reason ci-failed --security no)"
-assert_eq "deliver, with it: a draft pull request" "0|yes|true" "$(deliver stop --path PR --reason ci-failed --security no --rest-token "$K2")"
-printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"
-assert_eq "push --ready yes: the later run that passed verify takes the draft mark off" "0|false" \
-  "$(FX="$S/fx" IDD_GH="$S/gh/gh" python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K2" --base main --pr-title-file "$S/title" --pr-body-file "$S/body" --ready yes > /dev/null 2>&1; echo $?)|$(jq -r '.[0].draft' "$S/fx/prs.json")"
+assert_eq "deliver, without the token of the run: exits 4, nothing leaves" "4|no|none" "$(deliver stop --path PR --stage ci --reason ci-failed --security no)"
+assert_eq "deliver, with it: a draft pull request" "0|yes|true" "$(deliver stop --path PR --stage ci --reason ci-failed --security no --rest-token "$K2")"
+printf 't\n' > "$S/title"; printf 'b\n' > "$S/body"; jq -r '.[0].body' "$S/fx/prs.json" > "$S/body-run"
+assert_eq "push --ready yes: a draft that no receipt calls the run's stays one" "0|true" "$(make_ready "$S/body")"
+assert_eq "push --ready yes: the later run that passed verify takes the draft mark off" "0|false" "$(make_ready "$S/body-run")"
+assert_eq "deliver, a stop over a pull request that is ready: it becomes a draft, and its receipt says so" "0|yes|true|true" \
+  "$(deliver stop --path PR --stage ci --reason ci-failed --security no --rest-token "$K2")|$(jq -r '.[0].body' "$S/fx/prs.json" | python3 "$HERE/../../deliver.py" read | jq -r .draft)"
+git -C "$D" -c core.editor=true commit -q --allow-empty -m "more (#5)"; touch "$S/fx/down"
+assert_eq "deliver, GitHub away: pending" 5 "$(deliver stop --path PR --stage ci --reason ci-error --security no --rest-token "$K2" | cut -d'|' -f1)"; rm "$S/fx/down"
+run record --issue 5 --token "$K2" --reason "x" > /dev/null 2>&1; assert_exit "(the issue is recorded)" 0 "$?"
+assert_eq "push of a recorded issue: exits 3 as before" 3 "$(FX="$S/fx" IDD_GH="$S/gh/gh" python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K2" > /dev/null 2>&1; echo $?)"
+assert_eq "retry after the record, without the token: exits 4" 4 "$(retry5)"
+assert_eq "retry after the record, with it: sent" "0|$(git -C "$D" rev-parse HEAD)" "$(retry5 --rest-token "$K2")|$(git --git-dir "$(origin_of "$T")" rev-parse idd/5-x)"
 push_setup push-other-base; printf '[{"url":"https://github.com/o/r/pull/12","isCrossRepository":false,"baseRefName":"release","author":{"login":"tester"}}]\n' > "$G/prs-open.json"   # #982
 python3 "$CS" push --cwd "$D" --repo "$REPO" --issue 5 --branch idd/5-x --rest-token "$K" > /dev/null 2> "$S/err"; assert_eq "push, a pull request into another branch open: exits 3 and nothing is pushed" "3|no" "$?|$(on_origin)"
 for who in tester alice; do   # #982: whoever opened it, a push may ask an owner; without an open pull request it asks nobody

@@ -19,6 +19,7 @@ import unicodedata
 import commentauthor
 import diagnosis
 import intent
+import receipt
 import reststate
 from ghread import Stop, Unread, gh_json, gh_paginated, in_window, operator_login
 
@@ -69,6 +70,27 @@ def title_waits(title):
     if TITLE_WAITS_RE.search(flat(unicodedata.normalize("NFKC", title or "")).replace("\u2019", "'")):
         return "its title says that it is not to be merged yet (WIP, Draft, Hold, DNM, do not merge)"
     return ""
+
+
+# ── whose draft it is (#903) ───────────────────────────────────────────────
+
+def draft_event(repo, number):
+    """The id of the newest event that turned pull request `number` into a draft or ready, or None when none did (one that
+    was opened as a draft has none). GitHub gives the ids, so that no clock is compared."""
+    found = gh_paginated(f"repos/{repo}/issues/{number}/events?per_page=100",
+                         '[.[] | select(.event == "convert_to_draft" or .event == "converted_to_draft" or .event == "ready_for_review") | .id]', f"the events of PR #{number}")
+    return found[-1] if found else None
+
+
+def draft_of_a_run(repo, number, body):
+    """'' when a run of IDD made the pull request a draft and nobody did it since; otherwise why its draft mark stays. Asked
+    with the text before it is refreshed: the receipt in it says how the draft came about."""
+    data, _ = receipt.parse(body)
+    made = data.get("drafted") if data and data.get("draft") is True else None
+    if made is None:
+        return "its receipt does not say that a run made it a draft: a person decides when it is ready"
+    now = draft_event(repo, number)
+    return "" if now == (None if made == "opened" else made) else "a person turned it into a draft after the run did"
 
 
 # ── what GitHub says of it ─────────────────────────────────────────────────

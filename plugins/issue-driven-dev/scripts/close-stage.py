@@ -202,6 +202,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py — is this a Claude Code cloud session? (#416)
 import reststate  # noqa: E402  scripts/lib/reststate.py — what the state of a rest run is
 import openpr  # noqa: E402  scripts/lib/openpr.py — the open pull request a rest run goes on with (#940)
+import receipt  # noqa: E402  scripts/lib/receipt.py — the receipt in the text of a pull request (#903)
 import commentauthor  # noqa: E402  scripts/lib/commentauthor.py — whose comment counts (#840)
 import runquestions  # noqa: E402  scripts/lib/runquestions.py — the question list of the run (#918)
 import codeowners  # noqa: E402  scripts/lib/codeowners.py — would GitHub ask an owner for a review? (#982)
@@ -1044,16 +1045,17 @@ def cmd_push(argv):
     clone while this command runs, or between two commands, is what a rest run does not guard against (a18, a21). An issue
     handed out for its open pull request (#940) is pushed only while that pull request and its branch are there as they
     were (still_there): neither is ever made again. --draft yes opens a draft (#903: a stopped run hands over its receipt);
-    --ready yes takes the draft mark of an open one off. A line `draft: yes` follows while it is a draft.
-    A branch whose pull request is open is not pushed when GitHub may ask
-    an owner named in CODEOWNERS for it, unless a person agreed to that for this run (check_open_pr_owners, #982)."""
+    --ready yes takes the draft mark off one that a run made a draft, and no other (openpr.draft_of_a_run). A line
+    `draft: yes` follows while it is a draft. --recorded yes, with --draft yes: `deliver.py retry` sends what was pending
+    for an issue that the run has recorded as stopped since. A branch whose pull request is open is not pushed when GitHub
+    may ask an owner named in CODEOWNERS for it, unless a person agreed to that for this run (check_open_pr_owners, #982)."""
     keys = {"--cwd": "value", "--repo": "value", "--issue": "value", "--branch": "value", "--rest-token": "value",
-            "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value", "--draft": "value", "--ready": "value"}
+            "--base": "value", "--pr-title-file": "value", "--pr-body-file": "value", "--draft": "value", "--ready": "value", "--recorded": "value"}
     a = parse(argv, keys)
     if a is None or not common_ok(a) or not a.get("--branch") or a.get("--draft", "yes") != "yes" or a.get("--ready", "yes") != "yes" \
-            or ("--draft" in a and "--ready" in a):
+            or ("--draft" in a and "--ready" in a) or a.get("--recorded", "yes") != "yes" or ("--recorded" in a and "--draft" not in a):
         return usage("push needs --cwd <dir> --repo owner/repo --issue <digits> --branch <name> [--rest-token K, exit 4 without it] "
-                     "[--base <default branch> --pr-title-file <file> --pr-body-file <file> [--draft yes | --ready yes]]")
+                     "[--base <default branch> --pr-title-file <file> --pr-body-file <file> [--draft yes [--recorded yes] | --ready yes]]")
     pr = [a.get(k) for k in ("--base", "--pr-title-file", "--pr-body-file")]
     if any(pr) and not all(pr):
         return usage("push: --base, --pr-title-file and --pr-body-file are given together, or not at all")
@@ -1082,6 +1084,8 @@ def cmd_push(argv):
             # the run's (displaced_in), and nothing is pushed from it any more.
             rest = reststate.run_at(root) if root else None
             flight = flight_of(rest, n) if rest else None
+            if rest and not flight and "--recorded" in a:   # #903: a delivery GitHub did not take, sent again after the record
+                flight = next((x for x in rest["attempts"] if x["issue"] == n and x["outcome"] == "stopped"), None)
             if not flight or not at_dir(flight, cwd):
                 raise Stop(f"the rest run does not have #{n} in flight in this directory any more (it recorded the issue, "
                            "or the run cannot be read): nothing of a recorded issue is pushed")
@@ -1099,10 +1103,11 @@ def cmd_push(argv):
                 url, draft = (refreshed(a["--repo"], view["html_url"], pr[2]), False) if view else pull_request_of(
                     cwd, a["--repo"], branch, pr[0], pr[1], pr[2], "--draft" in a)
                 if draft and "--ready" in a:
-                    rc, out, err = run_cmd([GH, "pr", "ready", url, "--repo", a["--repo"]])
-                    draft = rc != 0
+                    with open(pr[2], encoding="utf-8") as fh:
+                        why = mark_ready(a["--repo"], url, fh.read())
+                    draft = bool(why)
                     if draft:   # the work is handed over; a person presses the button
-                        print(f"close-stage: {url} stays a draft: {first_line(err) or 'gh exited ' + str(rc)}", file=sys.stderr)
+                        print(f"close-stage: {url} stays a draft: {why}", file=sys.stderr)
                 print(f"pr: {url}" + ("\ndraft: yes" if draft else ""))
     except Busy as exc:
         print(f"close-stage: {exc} — not pushing; end this invocation: no record, no stop, no report", file=sys.stderr)
@@ -1149,6 +1154,28 @@ def refreshed(repo, url, body_file):
     if rc != 0:
         raise Stop(f"the body of {url} could not be refreshed: {first_line(err) or 'gh exited ' + str(rc)}")
     return url
+
+
+def mark_ready(repo, url, body):
+    """Take the draft mark off the pull request at `url`, whose text is `body`, when a run of IDD put it there (#903). '' when
+    it is off; otherwise why it stays. The receipt in the text says then that it is no draft."""
+    try:
+        why = openpr.draft_of_a_run(repo, int(url.rsplit("/", 1)[-1]), body)
+    except (Stop, ValueError) as exc:
+        why = f"whose draft it is cannot be read ({exc})"
+    if why:
+        return why
+    rc, _, err = run_cmd([GH, "pr", "ready", url, "--repo", repo])
+    if rc != 0:
+        return first_line(err) or f"gh exited {rc}"
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as fh:
+        fh.write(receipt.no_draft_now(body))
+        fh.flush()
+        try:
+            refreshed(repo, url, fh.name)
+        except Stop as exc:   # only the words of the receipt are old
+            print(f"close-stage: the receipt still calls it a draft: {exc}", file=sys.stderr)
+    return ""
 
 
 def open_prs_of(repo, branch, author=None):
@@ -3926,14 +3953,15 @@ def pr_check(cwd, default, sha, title, body, agreed=False, person=False, draft=F
 
 
 def check_open_pr_owners(cwd, repo, default, branch, agreed=False, pr=None, person=False):
-    """Before a push of `branch`: Stop when a pull request of it is open (`pr`: the one that is known to be) and GitHub
+    """Before a push of `branch`: Stop when a pull request of it is open and no draft (`pr`: the one that is known to be) and GitHub
     may ask an owner named in CODEOWNERS to review what is pushed (#982). GitHub does not document whether it asks again
     for later commits, so it is taken to do so. What cannot be told stops as well; so does a pull request into another branch than the
     default one, because the CODEOWNERS file of that branch counts for it. Without an open pull request the push asks
-    nobody, and pr-check comes before one is opened. `person`: the person using the session was told the reason and agreed
+    nobody, and pr-check comes before one is opened; GitHub asks no owner for a draft, and pr-check comes before its draft
+    mark is taken off (#903). `person`: the person using the session was told the reason and agreed
     to this push; a read that failed stops all the same."""
     if pr is None:
-        prs = open_prs_of(repo, branch)
+        prs = [p for p in open_prs_of(repo, branch) if p.get("isDraft") is not True]
         if not prs:
             return
         other = next((p for p in prs if p.get("baseRefName") != default), None)

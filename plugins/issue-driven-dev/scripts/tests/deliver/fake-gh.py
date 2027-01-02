@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gh for the deliver suite (and one scenario of the rest-queue suite): one repository o/r, its pull requests in $FX/prs.json, every call in $FX/calls.
 
-$FX files that change an answer: no-push (no write access), no-draft (the POST of a draft is refused), lost (the next POST
+$FX files that change an answer: no-push (no write access), no-undo (a pull request cannot be turned into a draft), events (the draft events GitHub knows, one JSON list), no-draft (the POST of a draft is refused), lost (the next POST
 is made and its answer lost), down (every call fails), private."""
 import json
 import os
@@ -43,15 +43,19 @@ with open(os.path.join(FX, "calls"), "a") as fh:
 if has("down"):
     sys.exit("gh: could not connect")
 if argv[:2] == ["pr", "ready"]:
-    prs = load()
+    prs, undo = load(), "--undo" in argv
+    if undo and has("no-undo"):
+        sys.exit("gh: not supported")
     for p in prs:
         if argv[2] in (str(p["number"]), p["html_url"]):
-            p["draft"] = False
+            p["draft"] = undo
+    events = json.load(open(os.path.join(FX, "events"))) if has("events") else []
+    json.dump(events + [{"id": 100 + len(events), "event": "convert_to_draft" if undo else "ready_for_review"}], open(os.path.join(FX, "events"), "w"))
     save(prs)
     sys.exit(0)
 flag = lambda name: argv[argv.index(name) + 1]
 if argv[:2] == ["pr", "list"]:   # the push of a rest run
-    print(json.dumps([{"url": p["html_url"], "isCrossRepository": False, "author": p["user"], "isDraft": p["draft"]} for p in load()]))
+    print(json.dumps([{"url": p["html_url"], "isCrossRepository": False, "baseRefName": p["base"]["ref"], "author": p["user"], "isDraft": p["draft"]} for p in load() if p["state"] == "open"]))
     sys.exit(0)
 if argv[:2] == ["pr", "edit"]:
     prs = load()
@@ -79,6 +83,9 @@ if re.fullmatch(r"repos/o/r/issues/\d+", path):
     out({"title": open(os.path.join(FX, "title")).read().strip(), "user": {"login": "me"}, "body": "", "author_association": "OWNER", "html_url": "https://github.com/o/r/issues/5"})
 if re.fullmatch(r"repos/o/r/issues/\d+/comments", path):
     out([])
+if re.fullmatch(r"repos/o/(?:r|code)/issues/\d+/events", path):   # the ids, as the filter of openpr.draft_event gives them
+    print(json.dumps([e["id"] for e in (json.load(open(os.path.join(FX, "events"))) if has("events") else [])]))
+    sys.exit(0)
 m = re.fullmatch(r"repos/o/(?:r|code)/pulls(?:/(\d+))?", path)
 if not m:
     sys.exit("gh: Not Found (HTTP 404) " + path)

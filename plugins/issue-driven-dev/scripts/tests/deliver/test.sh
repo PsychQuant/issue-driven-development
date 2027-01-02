@@ -24,7 +24,12 @@ fresh() { # [commit]: a new origin and clone on the branch of issue 5, with one 
 }
 work() { echo work > "$1"; git add "$1"; git commit -q -m "feat: work (#5)"; }
 go() { OUT="$(python3 "$D" "$@" --cwd "$W/c" --repo o/r --issue 5 2> "$W/err")"; RC=$?; LAST="$(printf '%s\n' "$OUT" | grep -i delivery | tail -1)"; }
-ends() { go stop --path PR --branch "$B" --reason "$1" --security "${2-unverified}"; }
+ends() { # class [--security] [step]
+  local at="${3:-}"; [ -n "$at" ] || case "$1" in blocked|open-question|premise-*) at=diagnose ;; ci-*) at=ci ;; verify-*) at=verify ;; review-request) at=merge ;; *) at=implement ;; esac
+  go stop --path PR --branch "$B" --reason "$1" --security "${2-unverified}" --stage "$at" ${4:+--person-approved "$4"}; }
+set_pr() { jq "$1" "$FX/prs.json" > "$W/j" && cp "$W/j" "$FX/prs.json"; }
+waits() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import openpr; print(openpr.waits(sys.stdin.read()))' "$PLUGIN/scripts/lib"; }
+at_origin() { git -C "$W/o/r.git" rev-parse "refs/heads/$B"; }
 prs() { jq -r "$1" "$FX/prs.json" 2> /dev/null || echo none; }
 body() { prs ".[${1:-0}].body"; }
 got() { body | python3 "$D" read | jq -r "$1"; }
@@ -55,7 +60,7 @@ fresh commit; echo half > half.txt; ends implement-stopped
 assert_eq "the commits are in the pull request, and no empty one" "b.txt 1" "$(git -C "$W/o/r.git" diff --name-only "main...$B") $(git rev-list --count "origin/main..$B")"
 assert_eq "what is not committed is said" true "$(got .uncommitted)"
 fresh commit; ends verify-stopped; assert_eq "no verify judged them" "verify not_run retry" "$(got '[.stage, .verify.state, .needs] | join(" ")')"
-fresh commit; go stop --path PR --reason ci-timeout --security no; assert_eq "a lost branch name is found" "0 $B" "$RC $(prs '.[0].head.ref')"
+fresh commit; go stop --path PR --reason ci-timeout --stage ci --security no; assert_eq "a lost branch name is found" "0 $B" "$RC $(prs '.[0].head.ref')"
 
 echo "questions"
 fresh commit; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r --replace yes > /dev/null
@@ -73,10 +78,28 @@ assert_eq "private text in a commit" "3 Delivery withheld: privacy" "$RC ${LAST%
 fresh commit; touch "$FX/no-push"; ends ci-failed no; assert_eq "no write access" "3 Delivery withheld: no-write-access" "$RC ${LAST%% —*}"; nothing "… kept here"
 fresh commit; ends replaced no; assert_eq "another run took over" "3 Delivery withheld: replaced" "$RC ${LAST%% —*}"; nothing "… kept here"
 for r in not-started parking-lot meeting; do fresh commit; ends "$r"; assert_eq "$r" "3 → Delivery: none" "$RC ${LAST%% —*}"; nothing "$r"; done
-fresh commit; go stop --path direct-commit --reason ci-failed --security no; assert_eq "a run without pull requests" "3 → Delivery: none" "$RC ${LAST%% —*}"; nothing "direct-commit"
+fresh commit; go stop --path direct-commit --stage ci --reason ci-failed --security no; assert_eq "a run without pull requests" "3 → Delivery: none" "$RC ${LAST%% —*}"; nothing "direct-commit"
 fresh; ends no-such-class; assert_eq "a class that is not in the list" 64 "$RC"; nothing "an unknown class"
 
+for l in "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"; do fresh; echo w > w.txt; git add w.txt; git commit -q -m "feat: w (#5)" -m "$l"; ends ci-failed no; assert_eq "the trailer of Claude Code holds nothing back" "0 1" "$RC $(prs length)"; done
+fresh commit; git checkout -q main; mkdir -p .github; echo "see /home/someone/x" > .github/w.yml; git add .github; GIT_AUTHOR_EMAIL=b@example.test git commit -q -m "chore: other"; git push -q origin main 2> /dev/null; git checkout -q "$B"
+git push -q origin "$B" 2> /dev/null; git merge -q --no-edit main; ends ci-failed no; assert_eq "what the default branch brought in is not this run's" "0 1" "$RC $(prs length)"
+fresh commit; mkdir -p .github; echo x > .github/w.yml; git add .github; git commit -q -m "ci: w (#5)"; ends ci-failed no; T=$(git rev-parse HEAD)
+assert_eq "its own change below .github/ is held back" "3 Delivery withheld: privacy" "$RC ${LAST%% —*}"; nothing "… kept here"; assert_grep "… and the line says how a person goes on" "--person-approved $T" "$LAST"
+RQ() { python3 -I "$PLUGIN/scripts/run-questions.py" "$@"; }
+ask() { RQ begin --repo o/r --replace yes > /dev/null; printf 'May it go out?\n' | RQ ask --site "$1" --issue 5 --subject "$2" > /dev/null; ID=$(jq -r '.questions[-1].id' "$(ls -t "$IDD_RUNS_DIR"/*.json | grep -v 's-1.json' | head -1)"); [ -z "${3:-}" ] || echo "$3" | RQ answer --id "$ID" --consent "$3" > /dev/null; }
+ask cloud-push "$T"; ends ci-failed no "" "$T"; assert_eq "… no answer: still held back" 3 "$RC"
+ask cloud-push "$T" yes; ends ci-failed no "" "$T"; assert_eq "… agreed to this commit: delivered" "0 1" "$RC $(prs length)"
+fresh commit; ask pr-check x no; ends review-request no; assert_eq "a person said no: no draft either" "3 Delivery withheld: declined" "$RC ${LAST%% —*}"; nothing "declined"
+fresh commit; ask pr-check x; ends review-request no; assert_eq "nobody answered: a draft" "0 true" "$RC $(prs '.[0].draft')"; RQ end > /dev/null
+fresh commit; git push -q origin "$B" 2> /dev/null; WAS=$(at_origin); echo "see /home/someone/x" > p.txt; git add p.txt; git commit -q -m "feat: p (#5)"; git update-ref "refs/remotes/origin/$B" HEAD; ends ci-failed no
+assert_eq "what origin has is asked of origin, not of the tracking ref" "3 $WAS" "$RC $(at_origin)"
+ends verify-unfinished yes; assert_grep "a security finding after a push: the line says that the commits are out" "on origin already, at ${WAS:0:12}" "$LAST"
+
 echo "a text that may not leave"
+fresh commit; echo "mail someone@example.test" > "$FX/title"; ends ci-failed no; assert_eq "private text in the title of the issue: a plain title" "0 Stopped run of issue 5 (#5)" "$RC $(prs '.[0].title')"
+fresh commit; RQ begin --repo o/r --replace yes > /dev/null; printf 'Is /home/someone/x right?\ndefault: yes\n' | RQ ask --site clarity-row --issue 5 > /dev/null; ends open-question; RQ end > /dev/null
+assert_eq "private text in a question: the question stays out" "0 0" "$RC $(body | grep -c someone)"
 fresh commit; echo "ask @someone about it" > "$FX/title"; ends ci-failed no
 assert_eq "the title of the issue mentions an account: a plain title" "0 Stopped run of issue 5 (#5)" "$RC $(prs '.[0].title')"
 fresh; mkdir -p .github; echo "* @o/team" > .github/CODEOWNERS; git add .github; git commit -q -m "chore: owners"; git push -q origin HEAD:main 2> /dev/null; ends blocked
@@ -90,11 +113,14 @@ rm "$FX/down"; go retry; assert_eq "retry sends it once" "0 1 ci-failed gone" "$
 fresh commit; touch "$FX/no-draft"; ends ci-failed no; assert_eq "a repository without drafts: pending, never an ordinary one" "5 none" "$RC $(prs length)"
 fresh commit; ends ci-failed no; jq '.[0].user.login = "other"' "$FX/prs.json" > "$W/j"; cp "$W/j" "$FX/prs.json"; ends ci-error no
 assert_eq "an open pull request of another account is left alone" "3 ci-failed 1" "$RC $(got .reason) $(prs length)"
+WAS=$(at_origin); work c.txt; ends ci-error no; assert_eq "… and gets no new commit" "3 $WAS" "$RC $(at_origin)"; assert_grep "… the line says what is on origin" "on origin already, at ${WAS:0:12}" "$LAST"
+fresh commit; ends ci-failed no; set_pr '.[0].state = "closed"'; WAS=$(at_origin); work c.txt; ends ci-error no
+assert_eq "a pull request a person closed is not opened again" "3 Delivery withheld: closed-by-person 1 $WAS" "$RC ${LAST%% —*} $(prs length) $(at_origin)"
 
 echo "the code is in another repository"
-fresh commit; mv "$W/o/r.git" "$W/o/code.git"; git remote set-url origin "$W/o/code.git"; go stop --path PR --branch "$B" --reason ci-failed --security no --code-repo o/code --workboard-item item-7 --workboard-revision 3
-assert_eq "the pull request is there, and names the issue in full" "0 https://github.com/o/code/pull/1 Refs o/r#5 https://github.com/o/r/issues/5 o/code item-7" \
-  "$RC $(prs '.[0].html_url') $(body | head -1) $(got '[.issue.url, .code_repo, .workboard.item] | join(" ")')"
+fresh commit; mv "$W/o/r.git" "$W/o/code.git"; git remote set-url origin "$W/o/code.git"; go stop --path PR --branch "$B" --stage ci --reason ci-failed --security no --code-repo o/code --workboard-item item-7 --workboard-revision 3
+assert_eq "the pull request is there, and names the issue in full" "0 https://github.com/o/code/pull/1 Stopped run of issue o/r#5 Refs o/r#5 https://github.com/o/r/issues/5 o/code item-7" \
+  "$RC $(prs '.[0].html_url') $(prs '.[0].title') $(body | head -1) $(got '[.issue.url, .code_repo, .workboard.item] | join(" ")')"
 
 echo "Phase 5 and the close stage"
 fresh commit; git push -q origin "$B" 2> /dev/null
@@ -126,13 +152,39 @@ assert_eq "the gate" "0 verify-not-accepted" "$(stopped "guardrail 1 (verify gat
 assert_eq "behind" "0 branch-behind" "$(stopped "the branch is behind main (new commits landed during the run)")"
 assert_eq "a question" "0 unanswered-question" "$(stopped "question q1 (clarify) about what the issue means has no answer: x — the run stays at verified")"
 assert_eq "somebody commented" "0 someone-else" "$(stopped "alice commented on the issue (or edited a comment) after the run began")"
+assert_eq "a setting of the repository (#460)" "0 repo-setting" "$(stopped "repository setting — auto_merge is false in .claude/.idd/repo.json on origin/main: not merging; the run stays at verified, and a person merges")"
 assert_eq "what no line knows" "0 other" "$(stopped "a secret sentence of an error")"
 assert_eq "… whose words do not reach the pull request" 0 "$(body | grep -c 'secret sentence')"
 assert_grep "the text above the receipt stays" "## Verification" "$(body)"
 rm -rf .claude; go update --branch "$B"; assert_eq "no close stage ran: nothing changes" "0 other" "$RC $(got .reason)"
 
 echo "a draft that passed verify"
-fresh commit; ends ci-failed no; go ready --branch "$B"; assert_eq "it becomes ready" "0 false" "$RC $(prs '.[0].draft')"
+refreshed() { body | python3 "$D" section --cwd "$W/c" --repo o/r --issue 5 --branch "$B" --default main --verify clean --review no > "$W/b"; jq --rawfile b "$W/b" '.[0].body = $b' "$FX/prs.json" > "$W/j"; cp "$W/j" "$FX/prs.json"; }
+fresh commit; ends ci-failed no; refreshed; assert_eq "the receipt of Phase 5 still says that it is a draft" "to-close-stage true opened" "$(got '[.reason, .draft, .drafted] | join(" ")')"
+go ready --branch "$B"; assert_eq "it becomes ready, and the receipt says so" "0 false false" "$RC $(prs '.[0].draft') $(got .draft)"
+fresh commit; ends ci-failed no; gh pr ready 1; gh pr ready 1 --undo; refreshed; go ready --branch "$B"
+assert_eq "a person made it a draft again: it stays one" "5 true" "$RC $(prs '.[0].draft')"
+fresh commit; ends ci-failed no; set_pr '.[0].body = "Refs #5"'; ends ci-failed no; go ready --branch "$B"
+assert_eq "a draft of a person, also after a stop wrote a receipt into it: it stays one" "5 true true null" "$RC $(prs '.[0].draft') $(got '[.draft, .drafted] | map(tostring) | join(" ")')"
+
+echo "unfinished work and a pull request that is ready"
+ready_pr() { fresh commit; git push -q origin "$B" 2> /dev/null; text --verify clean --review no > "$W/b"
+  jq -n --rawfile b "$W/b" --arg h "$B" '[{number: 1, title: "T", body: $b, draft: false, state: "open", user: {login: "me"}, html_url: "https://github.com/o/r/pull/1", head: {ref: $h, repo: {id: 1}}, base: {ref: "main", repo: {id: 1}}}]' > "$FX/prs.json"; work c.txt; }
+ready_pr; assert_eq "(its text promises the merge)" "" "$(body | waits)"; ends ci-failed no
+assert_eq "it becomes a draft, with the new commit" "0 true true $(git rev-parse HEAD)" "$RC $(prs '.[0].draft') $(got .draft) $(at_origin)"
+assert_eq "… and nothing in it promises the merge" 0 "$(body | grep -c 'merges this PR next')"
+go ready --branch "$B"; assert_eq "… and a run that passes verify takes that mark off" "0 false" "$RC $(prs '.[0].draft')"
+ready_pr; touch "$FX/no-undo"; ends ci-failed no; assert_eq "one that cannot become a draft: the text leaves it to a person, and the receipt says what it is" "0 false false" "$RC $(prs '.[0].draft') $(got .draft)"
+assert_grep "… in the words a rest run knows" "a person decides" "$(body | waits)"
+owned() { ready_pr; git checkout -q main; echo "/c.txt @alice" > CODEOWNERS; git add CODEOWNERS; git commit -q -m owners; git push -q origin main 2> /dev/null; git checkout -q "$B"; WAS=$(at_origin); }
+owned; touch "$FX/no-undo"; ends ci-failed no; assert_eq "… and a path with an owner: nothing is pushed (#982)" "3 Delivery withheld: show-first $WAS" "$RC ${LAST%% —*} $(at_origin)"
+owned; ends ci-failed no; assert_eq "… as a draft it asks no owner" "0 true" "$RC $(prs '.[0].draft')"
+
+echo "where the run stopped"
+fresh commit; ends other no merge; assert_eq "the step is the one that was given" "merge merge,close" "$(got '[.stage, (.not_done | join(","))] | join(" ")')"
+assert_eq "… and verify is asked for" "not readable" "$(got .verify.state)"
+fresh commit; ends ci-not-configured no implement; assert_eq "the same class at another step" "implement not_run" "$(got '[.stage, .verify.state] | join(" ")')"
+go stop --path PR --branch "$B" --reason other --security no; assert_eq "no step: a wrong call" 64 "$RC"
 
 echo "a cloud session"
 fresh commit; export CLAUDE_CODE_REMOTE=true
@@ -146,4 +198,5 @@ unset CLAUDE_CODE_REMOTE
 echo "the branch that only carries a receipt"
 fresh; ends blocked; git fetch -q origin; go branch; assert_eq "the next run goes on with it" "$B" "$OUT"
 work b.txt; git push -q origin "$B" 2> /dev/null; git fetch -q origin; go branch; assert_eq "one that holds work is not one" "" "$OUT"
+go branch --branch "$B"; assert_eq "… nor the local one" "" "$OUT"; fresh; ends blocked; go branch --branch "$B"; assert_eq "a local one that holds only a receipt" "$B" "$OUT"
 print_summary
