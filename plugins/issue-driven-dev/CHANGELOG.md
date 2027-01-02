@@ -265,11 +265,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   go on reading them. The verdict, the reviewed commits and the coverage of a verify report stay visible. `idd-update` and
   `idd-close` know the fold, and the Vagueness Pre-check of `idd-diagnose` goes into it. When a later step leaves something
   for you to do, a question in the Clarity Surface table or a decision that nobody was there to take, it says so in the
-  summary; once every question has its answer, the sentence is gone. A discussion post that holds HTML is copied word for
-  word below the fold, so that it cannot end it. Text that was already posted is not changed. An older version
+  summary; once every question has its answer, the sentence is gone. A discussion post is copied word for word below the
+  fold, so that nothing in it can end the fold. Text that was already posted is not changed. An older version
   of the plugin refuses to write the Current Status block into a body of the new form; nothing is lost then, and updating
   the plugin lets it write. The rules for the summary are in `references/plain-summary.md`.
-  Changes `idd-352-plain-summary` and `idd-352-fix1`.
+  Changes `idd-352-plain-summary`, `idd-352-fix1` and `idd-352-fix2`.
 
 ### Fixed
 

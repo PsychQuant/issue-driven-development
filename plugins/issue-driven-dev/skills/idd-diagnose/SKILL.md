@@ -939,7 +939,7 @@ Diagnosis comment 到 #NNN 後，進行兩階段確認:
 
 > **Choice-first decision surfacing**（套用 `MANIFESTO.md`「Choice-first decision rendering」doctrine / spec `choice-first-decision-rendering`）：當 diagnosis 的 Strategy / Conflict / Risks 浮出**需 stakeholder 拍板且可列舉**的決策（多個 valid approach、方向衝突、命名 / 範圍取捨等），Stage 1 **SHALL** 用 `AskUserQuestion` render 成候選選項（含推薦項）讓 user 挑,而非只用散文列出請 user 自行 articulate。選項空間真的開放（AI 舉不出候選）時才 fallback free-text,且須具名說明為何無法列舉。batch / aggregate diagnose 收尾列多個待拍板決策時同理。Unattended 下不 block,套用既有 unattended 慣例（取安全 non-blocking 預設、寫 audit trail；如 Layer V 的 `proceed anyway`,未必是推薦項）。
 
-  **結構化 choice default record（#392）**：unattended 下取了預設時，**必須**留一段結構化記錄（每個取了預設的決策一段）：Diagnosis comment 還沒貼出就寫在裡面，已經貼出就另貼一則 comment（close stage 讀所有 comment，r5 #7）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-4-choice-default`）：
+  **結構化 choice default record（#392）**：unattended 下取了預設時，**必須**留一段結構化記錄（每個取了預設的決策一段）：Diagnosis comment 還沒貼出就寫在裡面，已經貼出就另貼一則 comment（close stage 讀所有 comment，r5 #7）。寫在裡面時，摘要的「要你做的事」也說請人看這個決定；另貼一則時，Diagnosis 的摘要不改（#352）。reason literal 引自 [Reason pattern registry](../../rules/append-vs-modify.md#reason-pattern-registry)（strict literal `unattended-auto-Step-4-choice-default`）：
 
   ```markdown
   #### Choice Default Record

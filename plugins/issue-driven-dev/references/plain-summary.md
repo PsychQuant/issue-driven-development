@@ -57,17 +57,16 @@ issue 正文、Diagnosis 與 verify 報告越寫越長，人讀不到重點。�
 | Diagnosis 的 `#### Layer V Deferred Record` | `scripts/lib/summary_fold.py put` |
 | 無人值守時 Diagnosis 的 `### Proposed Corrections` | `scripts/lib/summary_fold.py todo` |
 
-沒有摘要的舊文字不會多出摘要。
+沒有摘要的舊文字不會多出摘要。有收合而找不到那一行時（例如冒號寫在粗體裡），摘要不動，程式在 stderr 說一行，要加的內容照樣加上。
+
+不涵蓋：無人值守的 `idd-diagnose` Step 4 取了預設決策、而 Diagnosis 已經貼出時，`#### Choice Default Record` 是另一則 comment，摘要不提；`/idd-all` 最後的報告會列出來。
 
 ## verify 報告的摘要不能用的字
 
-`scripts/verify-gate.py` 讀整份報告的每一行，包括摘要。下面的字會被它當成第二個判定、表格外的 finding、第二行覆蓋率，或降級的 verify：
+`scripts/verify-gate.py` 讀整份報告的每一行，包括摘要。所以規則只有一條：摘要不用 gate 會讀的字。用表裡的標籤，件數寫在句子中間，而且和判定行、Findings 表一致，就不會碰到。下面是例子，不是全部；哪些字算，以 `verify-gate.py` 與 `scripts/lib/quotaseat.py` 為準。
 
-- 摘要的標籤與每一行的開頭不用：「結論」「判定」、`Verdict`、`PASS`、`FAIL`、`CONDITIONAL`、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`。用表裡的標籤就不會碰到。
-- 摘要的任何地方都不寫 `Process Gaps` 或 `cross-model pass incomplete`；少了誰的審查寫在 `### Process Gaps`，摘要用白話說「有一位審查者沒有交出結果」，英文寫 `One review is missing.`。
-- 要求做到幾項寫在句子中間，不讓任何一行以 `N / M requirements addressed` 開頭。
-- 不寫 `N / M reviewers`，也不寫讀起來像有人代審的字：`coordinator`、`orchestrator`、`self review`、`stand in`、`fallback review`、「代審」「自審」，以及 `reviewer`、`agent`、`seat` 後面接 `failed`、`did not return`、`gave no` 這類說法。gate 看到就不再認得「只少跨模型那一席」，使用者已經同意的合併會被擋下。
-- 件數與判定行、Findings 表一致。
+- 標籤與每一行的開頭：「結論」「判定」、`Verdict`、`PASS`、`FAIL`、`CONDITIONAL`、`Blocking`、`In-scope fix`、`Follow-up`、`Rejected`、`Needs decision`，以及 `N / M requirements addressed`。gate 會看到第二個判定、表格外的 finding 或第二行覆蓋率；它因此讀不出報告時，`verify-round.py check` 不讓那份報告貼出。
+- 任何地方：`Process Gaps`、`cross-model pass incomplete`、`N / M reviewers`，以及說某位審查者失敗、沒有交出結果或有人代審的字，例如 `coordinator`、`self review`、`stand in`、`the seat failed`、「代審」「自審」。這些擋不下來：這一輪會算成降級，或者 gate 不再認得「只少跨模型那一席」，使用者已經同意的合併會停下來。少了誰的審查寫在 `### Process Gaps`，摘要只寫「有一位審查者沒有交出結果」，英文寫 `One review is missing.`。
 
 ## 之後修改時（`/idd-edit --correct`）
 

@@ -50,7 +50,7 @@ The `scope` qualifier names the targeted section / field / artifact when relevan
 - `/idd-clarify --status resolved=N,<reason>` flips Clarity Surface row status enum
 - `spectra task done` flips `- [ ]` to `- [x]`
 - Step 0.5 dismiss row sets `deferred` → `dismissed` with reason
-- The item 要你做的事 (What you need to do) in the summary of an issue body or a Diagnosis, which a later step sets with `scripts/clarity-rows.py` or `scripts/lib/summary_fold.py` (#352): one fixed sentence in front, and out again when it no longer holds
+- The item 要你做的事 (What you need to do) in the summary of an issue body or a Diagnosis, which a later step sets with `scripts/clarity-rows.py` or `scripts/lib/summary_fold.py` (#352): one fixed sentence in front of it
 
 ### 2. `bounded-section-replace`
 
