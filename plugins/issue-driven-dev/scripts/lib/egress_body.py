@@ -6,12 +6,14 @@
                      stderr, for anything but a regular file of UTF-8 text without NUL bytes, and for a device path.
   visible            stdin without the characters nobody sees (white space, control, format and filler characters):
                      what the empty-body guard counts
-  identifiers [A,B]  the email addresses and Message-ID headers of stdin (#355), one per line, without the ones the
-                     argument names (comma-separated, case ignored). Exit 0 when there are none, 1 when there are.
+  identifiers [A,B]  the email addresses and Message-ID headers of stdin (#355) and its home paths of Linux and Windows,
+                     up to the account name (#953), one per line, without the ones the argument names (comma-separated,
+                     case ignored). Exit 0 when there are none, 1 when there are.
                      Not counted, a closed list: `…@users.noreply.github.com` and `noreply@github.com`; the reserved
                      documentation names (example.com, example.org, example.net and their subdomains; the top-level
                      names example, test, invalid, localhost); `git@host:` with a path right after the colon
-                     (an scp-style remote; `git@host: text` is an address)
+                     (an scp-style remote; `git@host: text` is an address); a home path of SHARED_ACCOUNTS. The macOS
+                     form is not looked for here: gh-egress.sh refuses it at every level
 """
 import os
 import re
@@ -56,6 +58,18 @@ RESERVED_HOSTS = ("example.com", "example.org", "example.net")
 SCP_PATH = re.compile(r":[A-Za-z0-9_~/.$<{]")   # `<`, `$`, `{`: a placeholder for the owner
 RESERVED_TLDS = ("example", "test", "invalid", "localhost")
 
+# #953. `/home` is a web route and a source folder too, so only the start of an absolute path counts: not below a host, a
+# folder or a variable, and not an import alias (`@/home`). It does count after `file://`, a compiler's -I and -L, the
+# escaped line end of a log, and curl's `=@`. ASCII classes: a path directly after a Chinese word counts.
+# `[/]`: no line here looks like a home path to the scan of the added lines (lib/cloud-session.sh).
+ACCOUNT = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
+LINUX_HOME = re.compile(r"(?:(?<=file://)|(?<=-[IL])|(?<=\\[nrt])|(?<==@)|(?<![A-Za-z0-9_.~$}/)\]%@#]))(/home[/])" + ACCOUNT)
+WINDOWS_HOME = re.compile(r"(?i)(?<![A-Za-z0-9])([A-Z]:)\\+(Users)\\+" + ACCOUNT)   # `\\+`: JSON doubles the backslash
+# accounts of a CI service, a container image or the system, which name nobody: a closed list (rules/privacy-scrubbing.md)
+SHARED_ACCOUNTS = ("user", "runner", "vsts", "circleci", "travis", "gitlab-runner", "jenkins", "vscode", "codespace",
+                   "gitpod", "node", "jovyan", "linuxbrew", "public", "default", "runneradmin", "vssadministrator",
+                   "containeradministrator", "containeruser")
+
 
 def names_nobody(address, after):
     local, host = address.rsplit("@", 1)
@@ -70,7 +84,7 @@ def names_nobody(address, after):
 
 
 def identifiers(text, attested):
-    """The findings in order of appearance, each once: (label, value)."""
+    """The findings, each once, kind by kind in order of appearance: (label, value)."""
     found, seen = [], set()
 
     def add(label, value):
@@ -86,6 +100,12 @@ def identifiers(text, attested):
         if address.lower() in in_header or names_nobody(address, text[m.end():m.end() + 2]):
             continue
         add("email address", address)
+    homes = [(m.group(1), m.group(2)) for m in LINUX_HOME.finditer(text)]
+    homes += [(f"{m.group(1)}\\{m.group(2)}\\", m.group(3)) for m in WINDOWS_HOME.finditer(text)]
+    for root, account in homes:
+        account = account.rstrip(".-")   # the full stop of a sentence
+        if account.lower() not in SHARED_ACCOUNTS:
+            add("home path", root + account)
     return found
 
 

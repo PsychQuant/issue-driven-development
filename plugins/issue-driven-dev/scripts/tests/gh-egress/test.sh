@@ -1081,6 +1081,7 @@ idn comment 5 --repo o/r --body "see $LH/alice/x.log" "${ATTE[@]}"
 assert_exit "enforce: a Linux home path is refused (exit 10)" 10 "$RC"; assert_eq "… nothing was sent" 0 "$(ncalls)"
 assert_grep "… the message names it up to the account name" "home path: $LH/alice" "$(cat "$WORK/err")"
 refute_grep "… and not the rest of the path" "x.log" "$(cat "$WORK/err")"
+assert_grep "… and says what to write instead" "write ~ or put <name>" "$(cat "$WORK/err")"
 assert_grep "… and says how a confirmed one is sent" "--email-attested" "$(cat "$WORK/err")"
 while IFS= read -r text; do
   idn comment 5 --repo o/r --body "see $text" "${ATTE[@]}"
