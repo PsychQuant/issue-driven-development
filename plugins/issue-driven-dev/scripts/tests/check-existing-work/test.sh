@@ -274,10 +274,15 @@ assert_exit "gh failure still produces a result (exit 0)" 0 $rc
 assert_eq "gh failure → unknown" "unknown" "$(verdict "$OUT" 9)"
 assert_true "gh failure carries a reason" "[ -n \"$(field "$OUT" "d['issues']['9'].get('reason','')")\" ]"
 reset_fx; issue 9 OPEN $ISSUE_T
-for i in $(seq 1 100); do pr open "$((1000 + i))" "x/$i" "o$i" $NEWER "" "nothing here"; done
+many open 1000 $NEWER
 OUT=$(run 9)
 assert_eq "open list at its limit → truncated" "True" "$(field "$OUT" "d['truncated']")"
 assert_eq "…and an issue without evidence is unknown, not clear" "unknown" "$(verdict "$OUT" 9)"
+# the open list is read on past its first page too (#955): with one page, more than 100 open PRs left no issue an answer
+reset_fx; issue 9 OPEN $ISSUE_T; many open 116 $NEWER
+assert_eq "#955: 116 open PRs are read whole" "clear|[]|False" "$(OUT=$(run 9); printf '%s|%s|%s' "$(verdict "$OUT" 9)" "$(field "$OUT" "d['errors']")" "$(field "$OUT" "d['truncated']")")"
+pr open 77 m/x mox $NEWER "" "Refs #9"
+assert_eq "#955: … and the one that declares the issue is found behind the first hundred" "blocked|['E1']" "$(OUT=$(run 9); printf '%s|%s' "$(verdict "$OUT" 9)" "$(kinds "$OUT" 9)")"
 
 # ── 7b. the merged list is read down to the oldest issue asked about (#471, #955) ──────────────────────────────
 # spec-example: idd-existing-work-lookup / the merged list at its limit is bounded by the issue's creation time
@@ -363,8 +368,8 @@ assert_eq "#955: a list that never holds still: unknown, a failed read and no li
 reset_fx; issue 9 OPEN $ISSUE_T; many open 100 $NEWER; pr open 77 m/x mox $NEWER "" "Refs #9"; many open 40 $NEWER; echo "1 2 once" > "$FX/leave_pr_open"
 OUT=$(PATH="$W/bin:$PATH" bash "$SCRIPT" --cwd "$W/work" --pr-limit 1000 test/repo 9 2>"$W/stderr")
 assert_eq "#955: open PRs merged between two pages of the open list: the one that moved up is found" "blocked|['E1']|[]" "$(verdict "$OUT" 9)|$(kinds "$OUT" 9)|$(field "$OUT" "d['errors']")"
-# the open list keeps its limit as it was
-reset_fx; issue 9 OPEN $ISSUE_T; many open 101 $OLDER
+# the exception of the merged list is none of the open one
+reset_fx; issue 9 OPEN $ISSUE_T; many open 1001 $OLDER
 assert_eq "#471: the open list at its limit is still unknown, whatever the creation times" "unknown" "$(verdict "$(run 9)" 9)"
 
 # ── 7c. more of the two lists, and which errors are a limit of the helper (#940) ───────────────────────────────

@@ -2484,7 +2484,7 @@ Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who 
 
 `next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
 
-The list of the open pull requests SHALL be read page by page to its end. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check, which is every entry of its `errors` that is not in its `limits`, is such an answer; the limits are not.
+The list of the open pull requests SHALL be read page by page to its end. When it holds 1000 or more, `start` SHALL begin no new run, with code 3 and a reason that says so (#955): the existing-work check reads up to 1000, one it does not read could be for any issue, and every issue would be recorded as tried without being run. A run that began before SHALL be taken over all the same: it can have an issue in flight. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check, which is every entry of its `errors` that is not in its `limits`, is such an answer; the limits are not.
 
 `start` SHALL print, before any issue is handed out, how many pull requests are open that this run has not had yet, which of them it takes over unless a check at its turn finds a reason not to, and each other one with its reason.
 
@@ -2571,6 +2571,17 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 - **GIVEN** #71 for #7 with a label, and #77 for #5
 - **WHEN** `next` is called while the people of #77 cannot be read; the label is taken away, which the list does not show here; and `next` is called again
 - **THEN** the first call exits with code 3 and the state holds #71 with its reason; the second takes #77 over and makes no read for #71; `start --take-over` and `report` name #71 as left for a person; and after #5 was recorded, `next` goes on with #9, or takes #71 over when the list says that it was updated or has another head commit
+
+#### Scenario: more open pull requests than the existing-work check reads
+
+- **WHEN** the repository has as many open pull requests as the existing-work check reads at most
+- **THEN** `start` begins no new run and says why
+
+##### Example: the limit and one below it
+
+- **GIVEN** 1000 open pull requests; then 999; then 1000 again, with the run that `start` began in between
+- **WHEN** `start` is called; and the third time with `--take-over`
+- **THEN** the first call exits 3, names the number of open pull requests, and leaves no run state; the second and the third exit 0
 
 #### Scenario: a list that cannot be read is not an empty one
 

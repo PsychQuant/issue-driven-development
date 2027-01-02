@@ -8,7 +8,7 @@ The merged PR list is read newest-created first, page by page; GitHub lists the 
 
 A list that was not read to its end has one exception, and only this one; it SHALL NOT be extended to the open list or to any other lookup. A PR created before the issue is never reported. So when the merged list was not read to its end and the PR created earliest among those read was created strictly before the issue, what was not read SHALL NOT count as a truncated list for that issue: its verdict SHALL be decided on the evidence, and `notes` SHALL carry one line that says so. The bound is the PR's creation time, not its merge time. The exception is decided for each issue of the call separately. It SHALL NOT apply when the list read is not ordered newest-created first or a PR in it has no creation time; `errors` SHALL then say that the order was not the expected one. `truncated` SHALL be `true` whenever a list was not read to its end, and `errors` SHALL carry the line about the merged list's limit only when at least one issue of the call is not covered by the exception. That line SHALL say which limit it was and down to which day the list was read. The answer for an issue the merged list was not read whole for SHALL carry `merged_unread` with the reason, whatever its verdict is, and no other answer SHALL carry it. When a later page of the merged list cannot be read, the helper SHALL keep what it read before: the exception applies to it in the same way, and `errors` SHALL name the failed read and the day.
 
-The limit is 100 open PRs and 1000 merged ones; a caller MAY give another one from 100 to 10000 for both (`--pr-limit L`). A PR that was closed without a merge SHALL NOT count toward the limit of the merged list. That list has a second limit, which counts pages whatever is on them: 30, or three times as many as the merged PRs of the first limit fill when that is more. `limits` SHALL hold those entries of `errors` that are a limit of the helper: a list that is longer than what was read, or that is not in the order its limit relies on. Every other entry of `errors` is a read that failed, and a failed read about a single issue SHALL be there too when other evidence decides the verdict of that issue, such as who wrote an issue that names a pull request (E7). It SHALL NOT change the verdict of another issue of the same call. A caller that must not take a failed read for an answer (rest mode, capability `idd-all-rest`) tells the two apart by it.
+The open list SHALL be read page by page too, to its end or its limit. The limit is 1000 open PRs and 1000 merged ones; a caller MAY give another one from 100 to 10000 for both (`--pr-limit L`). A PR that was closed without a merge SHALL NOT count toward the limit of the merged list. That list has a second limit, which counts pages whatever is on them: 30, or three times as many as the merged PRs of the first limit fill when that is more. `limits` SHALL hold those entries of `errors` that are a limit of the helper: a list that is longer than what was read, or that is not in the order its limit relies on. Every other entry of `errors` is a read that failed, and a failed read about a single issue SHALL be there too when other evidence decides the verdict of that issue, such as who wrote an issue that names a pull request (E7). It SHALL NOT change the verdict of another issue of the same call. A caller that must not take a failed read for an answer (rest mode, capability `idd-all-rest`) tells the two apart by it.
 
 #### Scenario: gh fails
 
@@ -23,6 +23,12 @@ The limit is 100 open PRs and 1000 merged ones; a caller MAY give another one fr
 - **WHEN** the helper is called
 - **THEN** the result SHALL carry `truncated: true`
 - **AND** an issue with no evidence SHALL get `unknown`, not `clear`
+
+#### Scenario: More open pull requests than one page holds
+
+- **GIVEN** 116 open PRs, none of which names issue 9, which has no other evidence
+- **WHEN** the helper is called for issue 9; and again with one more open PR behind them that declares it
+- **THEN** the first verdict SHALL be `clear`, with `truncated: false`; the second SHALL be `blocked` (E1)
 
 #### Scenario: The merged PR list reaches its limit and the issue is newer than the oldest PR read
 

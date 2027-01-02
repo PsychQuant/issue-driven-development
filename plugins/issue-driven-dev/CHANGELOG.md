@@ -284,8 +284,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list, which also holds the ones closed without a merge; only beyond them is the answer `unknown`, and the reason says
   down to which day it read. A page that cannot be read no longer hides what was read before it, and `/idd-list` names
   only the issues for which the rest of the list matters. A pull request is no longer missed when another one leaves the
-  list between two pages (it is reopened, or an open one is closed). The list of open pull requests keeps its limit of
-  100. Change `idd-955-merged-list-down-to-the-issue`.
+  list between two pages (it is reopened, or an open one is closed). The list of open pull requests is
+  read page by page too, up to 1000 instead of 100: in a repository with 116 of them, every issue was `unknown` and a rest
+  run tried each one in vain. With 1000 or more, `/idd-all rest` begins no run and says why. Change `idd-955-merged-list-down-to-the-issue`.
 - **An issue of a rest run that takes longer than 24 hours can be merged (#911).** Nothing writes the state of a rest
   run while one issue is in flight, and after 24 hours the close stage no longer found the run: `rest-review` printed
   `unreadable`, and the issue stopped at verified although the session still held the run. For an issue whose record

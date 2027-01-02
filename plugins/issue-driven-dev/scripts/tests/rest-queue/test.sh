@@ -1307,6 +1307,9 @@ new ask-limit 5 6 7
 run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["limit"],"6":["limit"],"7":["fail","limit"]}'
 assert_eq "asked at once: a limit of the check is not asked about again, also beside a read that failed" "null|5|6 7|7|" "$(copy_next | jget next)|$(calls)"
 assert_grep_re "asked at once: … and is the reason" '^existing work: could not be determined \(a list reached its limit' "$(attempt 6 reason)"
+new ask-limit-beside 5 6 7
+run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"5":["limit-beside"],"6":["limit-beside"],"7":["limit"]}'
+assert_eq "asked at once: … nor when the reason goes on with what is only shown" "null|5|6 7|" "$(copy_next | jget next)|$(calls)"
 # a read that failed for all of them (#954): what the check found stands when no other read could change it
 new ask-shared 5 6 7 8 9
 run start --path PR --review no > /dev/null 2>&1; stand_in_check '{"shared":[2],"5":["blocked"],"6":["resume","clear"],"7":["merged"],"8":["named"]}'
@@ -3117,6 +3120,14 @@ run start --path PR --review no --take-over > "$S/start.out" 2>&1; assert_exit "
 assert_output_grep "old state: start says that the run goes on with the issues" "this run began before rest mode looked at open pull requests" "$S/start.out"
 run report > "$S/report.out" 2>&1
 refute_grep "old state: its report has no part about pull requests" "pull requests" "$(cat "$S/report.out")"
+
+# spectra-scenario: idd-all-rest / more open pull requests than the existing-work check reads / the limit and one below it
+pr_case prs-too-many; printf '1000' > "$G/pr-page-size"
+many_prs 1000; run start --path PR --review no > "$S/out" 2> "$S/err"; assert_exit "1000 open pull requests: start exits 3" 3 "$?"
+assert_grep "1000 open pull requests: and says why nothing could be handed out" "has 1000 open pull requests, and the existing-work check reads no more than 1000" "$(cat "$S/err")"
+assert_true "1000 open pull requests: no run begins" '[ ! -e "$(state_file)" ]'
+many_prs 999; run start --path PR --review no > /dev/null 2>&1; assert_exit "999 open pull requests: start exits 0" 0 "$?"
+many_prs 1000; run start --path PR --review no --take-over > /dev/null 2>&1; assert_exit "1000 open pull requests: a run that began before is taken over" 0 "$?"
 
 pr_case prs-direct; open_pr 77 idd/5-x 5
 run start --path direct-commit --requested-path direct-commit --review no > "$S/start.out" 2>&1

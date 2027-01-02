@@ -13,8 +13,8 @@
 #   state is OPEN is then asked about (none: an answer without issues, and no PR list is fetched). The matching,
 #   the evidence and the verdicts are the same either way.
 #
-#   --pr-limit L (#940): read up to L open and up to L merged pull requests (100 to 10000). Without it the limit is 100 open and
-#   1000 merged ones. The merged list is read no further than the oldest issue asked about needs (#955), and no more than 30 pages of
+#   --pr-limit L (#940): read up to L open and up to L merged pull requests (100 to 10000). Without it the limit is 1000 of
+#   each. The merged list is read no further than the oldest issue asked about needs (#955), and no more than 30 pages of
 #   it (three times as many as L merged ones fill, when that is more): GitHub lists those closed without a merge among them.
 #
 # Stdout: JSON
@@ -90,8 +90,8 @@ except ImportError as e:
     print(f"check-existing-work.sh: cannot load scripts/lib/issuerefs.py, commentauthor.py, gh_rest.py and issueprs.py ({e}); no result", file=sys.stderr)
     sys.exit(1)
 
-LIMIT = 100           # of the open list
-MERGED_LIMIT = 1000   # of the merged one, counted in merged pull requests (#955); --pr-limit sets both
+LIMIT = 1000          # of the open list (#955)
+MERGED_LIMIT = 1000   # of the merged one, counted in merged pull requests; --pr-limit sets both
 MERGED_PAGES = 30     # of that list at most, whatever is on them: the ones closed without a merge are listed among the merged
 FIRST = 100           # merged pull requests that are read in any case: their head commits tell a leftover branch
 
