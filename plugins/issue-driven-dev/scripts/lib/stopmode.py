@@ -186,12 +186,12 @@ def spec_first(st, ans):
     if ans["decision"] != "fix" or not loop or rounds[-1].get("report_id") != key["report_id"]:
         return ans
     if any(isinstance(f, dict) and f.get("spec_first") and f.get("report_id") != key["report_id"] for f in st.get("fix_answers") or []):
-        return dict(ans, decision="stop", merge=False, reason=f"the rounds still go round in circles ({loop}) after the fix "
-                    "that wrote the defect class as a requirement; the rule itself may have to change, and a person decides "
-                    "how to go on")
+        return dict(ans, decision="stop", merge=False, reason=f"the rounds still go round in circles ({loop}) after the one "
+                    "fix of the run that looks at the rule first; the rule itself may have to change, and a person decides how "
+                    "to go on")
     return dict(ans, spec_first=True, reason=f"{ans['reason']}; the rounds go round in circles ({loop}): first see whether a "
-                "simpler rule makes the special cases needless, then write the defect class as a requirement with a check, and "
-                "only then change the code")
+                "simpler rule makes the special cases needless, then write the defect class as a requirement with a check, see "
+                "the check fail, and only then change the code")
 
 
 def decide(st):

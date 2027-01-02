@@ -118,8 +118,10 @@ state exhaustive-blocking unattended '[]' "1 " "0 quoting in ./a.sh"; assert_eq 
 # spectra-scenario: idd-pr-hitl-modes / The rule itself is the cause / what the answer says about the rule
 state exhaustive-all unattended '[]' "2 " "2 " "2 quoting in ./a.sh"; R="$(reason)"
 assert_grep "a loop: the reason asks about the rule (#981)" "whether a simpler rule makes the special cases needless" "$R"
-assert_grep "… and only then for the requirement" "needless, then write the defect class as a requirement with a check" "$R"
-state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 quoting in ./a.sh"; assert_grep "still a loop: the reason says that the rule may have to change" "the rule itself may have to change" "$(reason)"
+assert_grep "… then for the requirement and a check that fails, and only then for the code" "needless, then write the defect class as a requirement with a check, see the check fail, and only then change the code" "$R"
+state exhaustive-all unattended "$DONE" "2 " "2 " "2 " "2 quoting in ./a.sh"; R="$(reason)"
+assert_grep "still a loop: the reason says that the rule may have to change, and who decides" "the rule itself may have to change, and a person decides" "$R"
+refute_grep "… and not that the fix wrote a requirement: a fix for which it was not one rule did not" "wrote the defect class" "$R"
 
 echo "── the clean-up after a stop removes this run's record only (#634)"
 # spec-example: idd-pr-hitl-modes / who may remove the run state
