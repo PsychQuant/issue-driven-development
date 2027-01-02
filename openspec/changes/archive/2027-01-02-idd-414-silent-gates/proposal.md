@@ -12,10 +12,11 @@
 
 - 掃描器多看三種讀取，取消例外名單，五個 skill 各有自己的上限。
 - `block-values.py` 多六種值：`pr`、`sha`、`branch`、`axis`、`mode`、`yesno`；同一種可以給兩次以上，`issues` 除外。
-- 十五個照字面執行會安靜通過或說錯話的區塊改成自己帶值，要給後面用的結果印出來；問使用者的那一句移到區塊後面的說明。
+- 十四個照字面執行會安靜通過或說錯話的區塊改成自己帶值，要給後面用的結果印出來；問使用者的那一句移到區塊後面的說明。
 
 ## Non-Goals
 
+- `idd-implement` Step 5.5（推送 branch、開 PR）：另有自己的 PR，因為它要的不只是值。
 - `idd-all` 的六個區塊（Step 0.5、Step 0.5.1、Phase 6 的 Action items）：別的 branch 正在改同樣的區塊，留給第 6 批。
 - `idd-verify` 的長區塊，以及其餘 skill 剩下的讀取：之後的批次。
 - `idd-all-chain`：#457 會移除這個 skill。

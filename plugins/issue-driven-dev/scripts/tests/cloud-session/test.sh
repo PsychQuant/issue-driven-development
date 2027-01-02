@@ -1028,9 +1028,9 @@ assert_true "idd-verify: the engine line and Process Gaps name the missing leg" 
 # spec-example: idd-pr-hitl-modes / the pull request is opened by idd-all after verify
 for s in idd-all idd-plan idd-implement; do assert_output_grep "$s: no pull request before verify (--pr-by-caller)" '--pr-by-caller' "$SK/$s/SKILL.md"; done
 new bycaller; git checkout -q -b idd/7-x
-block "PR_BY_CALLER='<yes or no>'" "$SK/idd-implement/SKILL.md" > "$W/impl.sh"
-impl() { sed -e "s/'<PR or direct-commit>'/PR/" -e "s/'<yes or no>'/'$1'/" -e "s/'<BRANCH>'/idd\/7-x/" -e "s/'<N>'/7/" -e "s/'<OWNER\/REPO>'/o\/r/" "$W/impl.sh" > "$W/impl2.sh"
-  OUT="$(CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$W/impl2.sh" 2>&1)"; RC=$?; }
+block 'PR_BY_CALLER=""' "$SK/idd-implement/SKILL.md" > "$W/impl.sh"
+impl() { sed "s/^PR_BY_CALLER=\"\"\$/PR_BY_CALLER=$1/" "$W/impl.sh" > "$W/impl2.sh"
+  OUT="$(PATH_CHOICE=pr BRANCH=idd/7-x NUMBER=7 GITHUB_REPO=o/r bash "$W/impl2.sh" 2>&1)"; RC=$?; }
 impl ""; assert_exit "idd-implement Step 5.5, the answer about --pr-by-caller not filled in: stops" 1 "$RC"
 impl yes; assert_exit "idd-implement Step 5.5 with --pr-by-caller ends" 0 "$RC"
 assert_eq "… both without a push and without a call to GitHub" " " "$(git -C "$O" branch --list 'idd/*') $(cat "$CLOUD_GH/calls.log")"

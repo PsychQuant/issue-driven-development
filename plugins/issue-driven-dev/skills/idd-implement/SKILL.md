@@ -247,7 +247,7 @@ PR_POLICY=$(jq -r '.pr_policy // "ask"' "$CONFIG_PATH" 2>/dev/null || echo "ask"
 
 # 4. Resolve (cluster mode is a precondition that pre-empts the table; see pr-flow.md § Cluster mode override)
 if [ "$CLUSTER_MODE" = "true" ]; then
-    PATH_CHOICE="PR"
+    PATH_CHOICE="pr"
     # If --no-pr or pr_policy=never collides, print explicit override notice (mirror fork detection)
     OVERRIDE_SRC=""
     [ "$PR_FLAG" = "no-pr" ] && OVERRIDE_SRC="--no-pr"
@@ -258,16 +258,16 @@ if [ "$CLUSTER_MODE" = "true" ]; then
     # If fork ALSO detected, print fork notice too (both pre-emptions independently force PR)
     [ "$IS_FORK" = "true" ] && echo "→ Repo is a fork; PR path enforced."
 elif [ "$PR_FLAG" = "pr" ]; then
-    PATH_CHOICE="PR"
+    PATH_CHOICE="pr"
 elif [ "$PR_FLAG" = "no-pr" ]; then
-    PATH_CHOICE="direct-commit"
+    PATH_CHOICE="no-pr"
 elif [ "$IS_FORK" = "true" ]; then
-    PATH_CHOICE="PR"
+    PATH_CHOICE="pr"
     echo "→ Repo is a fork; PR path enforced."
 elif [ "$PR_POLICY" = "always" ]; then
-    PATH_CHOICE="PR"
+    PATH_CHOICE="pr"
 elif [ "$PR_POLICY" = "never" ]; then
-    PATH_CHOICE="direct-commit"
+    PATH_CHOICE="no-pr"
 else
     PATH_CHOICE="ask"
 fi
@@ -275,7 +275,7 @@ fi
 echo "→ Path: $PATH_CHOICE"
 ```
 
-印出 `→ Path: ask` 時用 `AskUserQuestion` 問「Open a PR for #N?」：選項是 `PR`（feature branch、push、pull request）與 `direct-commit`（commit 在目前的 branch，沒有 PR）。Step 5.5 的 `PATH_CHOICE` 填這一行印出的值，或問到的答案。
+`<CWD>` 是路徑：值裡的單引號寫成 `'\''`（[`self-contained-blocks.md`](../../references/self-contained-blocks.md)）。印出 `→ Path: ask` 時用 `AskUserQuestion` 問「Open a PR for #N?」：選項是 `pr`（feature branch、push、pull request）與 `no-pr`（commit 在目前的 branch，沒有 PR）。後面的 `PATH_CHOICE` 是這一行印出的值，或問到的答案。
 
 #### If PR path: create feature branch
 
@@ -718,24 +718,19 @@ EOF
 Idempotent — if a PR already targeting `$BRANCH` is open, skip creation. verify-fix iterations re-running idd-implement won't duplicate.
 
 ```bash
-# Filled in from Step 0.5 (the line "→ Path:", or the answer of the person), and from the arguments of this skill: yes
-# when they hold --pr-by-caller (#416), no when they do not
-PATH_CHOICE='<PR or direct-commit>'; PR_BY_CALLER='<yes or no>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" axis="$PATH_CHOICE" yesno="$PR_BY_CALLER" \
-  || { echo "STOP: Step 5.5: nothing was pushed" >&2; exit 1; }
-[ "$PATH_CHOICE" = PR ] || { echo "→ direct-commit path: no push and no PR here"; exit 0; }
-[ "$PR_BY_CALLER" = no ] || { echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0; }
-NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; CWD='<CWD>'; BRANCH='<BRANCH>'
+# Re-confirm: only proceed if PR path, and not when the caller pushes and opens the PR (--pr-by-caller, #416)
+[ "$PATH_CHOICE" != "pr" ] && exit 0
+# Fill in from the arguments of this skill: yes when they hold --pr-by-caller, no when they do not. A block runs in a
+# shell of its own, where $* is always empty, so the answer cannot be read here; left empty, the block stops.
+PR_BY_CALLER=""
+case "$PR_BY_CALLER" in
+  yes) echo "→ --pr-by-caller: not pushing and not opening a PR here; the caller does, after verify"; exit 0 ;;
+  no) ;;
+  *) echo "STOP: Step 5.5: set PR_BY_CALLER to yes or no from the arguments of this skill, and run this block again — nothing was pushed" >&2; exit 1 ;;
+esac
 # The privacy level of the pull request's title and body (rules/privacy-scrubbing.md), filled in here (#832, #414)
 SCRUB_LEVEL='<SCRUB>'
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" dir="$CWD" branch="$BRANCH" scrub="$SCRUB_LEVEL" || exit 1
-cd "$CWD" || exit 1
-DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPO" --jq .default_branch) && [ -n "$DEFAULT_BRANCH" ] \
-  || { echo "STOP: Step 5.5: the default branch of $GITHUB_REPO could not be read (gh's reason is above); nothing was pushed" >&2; exit 1; }
-case "$BRANCH" in
-  none|"$DEFAULT_BRANCH") echo "STOP: Step 5.5: the PR path needs a feature branch, not '$BRANCH'; nothing was pushed" >&2; exit 1 ;;
-esac
-COMMIT_COUNT=$(git rev-list --count "origin/$DEFAULT_BRANCH..$BRANCH" 2>/dev/null) || COMMIT_COUNT="?"
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" scrub="$SCRUB_LEVEL" || exit 1
 
 # Idempotency check
 EXISTING_PR=$(gh pr list --repo "$GITHUB_REPO" --head "$BRANCH" --state open --json number -q '.[0].number')
@@ -757,7 +752,7 @@ Refs #${NUMBER}
 ## Checklist
 - [x] Diagnose
 - [x] Implement (${COMMIT_COUNT} commits)
-- [ ] Verify #${NUMBER} (run /idd-verify)
+- [ ] Verify (run /idd-verify #${NUMBER})
 - [x] **Verify-gated**: post-verify PASS = ready to merge → after merge, run /idd-close to finalize this issue (manual gate + closing summary; no auto-close trailer)
 
 ---

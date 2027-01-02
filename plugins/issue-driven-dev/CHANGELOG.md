@@ -475,8 +475,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/idd-issue`: the privacy level of its writes, the staging of pasted images, the check for the plugin that a source
   needs, and the three checks of `--parent`, `--blocked-by` and `--bundle-mode` before a bundle is made. `/idd-update`:
   the fence that keeps `--tasks-file` inside the working tree. `/idd-implement`: `--no-pr` and the rule that more than one
-  issue means a pull request; Step 5.5 ended without a push and without a word. `/idd-close`: the follow-up issues of a
-  residue. `/idd-verify`: the check whether an issue is a tracker, and the list of the issues under review. Some said what
+  issue means a pull request. `/idd-close`: the follow-up issues of a residue. `/idd-verify`: the check whether an issue is a tracker, and the list of the issues under review. Some said what
   was not so: `/idd-issue` reported a run log that it had not written, and could not read a new label back; `/idd-verify`
   said that a pull request it could not read names no issue; the gate of a meeting printed nothing. A question to the
   user now stands in the text and not as a command in the block. `block-values.py` knows six more values (`pr`, `sha`,

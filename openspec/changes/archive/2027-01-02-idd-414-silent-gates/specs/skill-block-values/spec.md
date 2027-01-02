@@ -42,11 +42,11 @@ A value that may be missing SHALL be written as the word `none`, and the block S
 
 ### Requirement: A gate that was silent on an empty value stops, and prints what the next block reads
 
-These blocks, a closed list of fourteen, SHALL carry every value they use inside the block, and SHALL NOT read a variable, a function or an argument from outside it:
+These blocks, a closed list of thirteen, SHALL carry every value they use inside the block, and SHALL NOT read a variable, a function or an argument from outside it:
 
 - `idd-issue`: Step 0.6 (the privacy level); Step 1 (the pasted images); Step 1 (the plugin a source needs); Step 3.B (the checks of `--parent`, `--blocked-by` and `--bundle-mode`); Step 3.5 (a label that is made is read back); Stage 4.5 (the decision on the run log)
 - `idd-update` Step 4 (the fence around `--tasks-file`)
-- `idd-implement`: Step 0.5 (pull request or direct commit); Step 5.5 (push and open the pull request)
+- `idd-implement` Step 0.5 (pull request or direct commit)
 - `idd-close`: the block that reads the plan of a meeting; Step 3.6 (the follow-up issues of a residue)
 - `idd-verify`: Step 0.5 (the issues under review); Step 0.5 (a tracker is not verified); Step 0.7 (the pull request names the issues)
 
@@ -64,14 +64,12 @@ A question to the user SHALL stand in the text after the block that found the re
 
 | Block | Values | Result |
 | --- | --- | --- |
-| each of the fourteen | the placeholders | stops, says that a value was not filled in, no call to GitHub |
+| each of the thirteen | the placeholders | stops, says that a value was not filled in, no call to GitHub |
 | `idd-issue` Step 3.B | a parent in another repository | stops and names that repository |
 | `idd-issue` Step 3.B | `none` for every flag | passes |
 | `idd-issue` Stage 4.5 | `abort`, the run id and the facts of the run | the run log holds one line, marked as aborted, and its path is printed |
 | `idd-update` Step 4 | a file outside the working tree | refused with the reason, no path printed |
-| `idd-implement` Step 0.5 | two issues, `no-pr` | `→ Path: PR` |
-| `idd-implement` Step 5.5 | `direct-commit` | says that there is no push and no pull request |
-| `idd-implement` Step 5.5 | `PR`, no branch | stops, nothing is pushed |
+| `idd-implement` Step 0.5 | two issues, `no-pr` | `→ Path: pr` |
 | `idd-close` Step 3.6 | a list of two items | two issues, both addresses printed |
 | `idd-verify` Step 0.5 | a tracker among the issues | stops, no reviewer is started |
 | `idd-verify` Step 0.7 | issue 42; the pull request names 42 and 7 | prints `REFD_ISSUES=42 7` and `EXTRA=7` |
