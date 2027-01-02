@@ -97,7 +97,7 @@ assert_grep "the second takes the family of the session" "\`model\` is the famil
 FAMILIES="$(sed -n 's/^  \([a-z|]*\)) : ;;.*/\1/p' <<<"$BLOCK" | tr '|' ' ')"
 assert_true "the names idd-verify takes can be read" "[ -n \"\$FAMILIES\" ]"
 for m in $FAMILIES; do assert_grep "… $m is a family it can name" "\`$m\`" "$WORKS"; done
-assert_grep "… without IDD_AGENT_MODEL" '`IDD_AGENT_MODEL` is not read' "$WORKS"
+assert_grep "… whatever its size, without IDD_AGENT_MODEL" 'The size of the work does not matter. `IDD_AGENT_MODEL` is not read.' "$WORKS"
 assert_grep "… and without an effort, so that of the session counts" "No \`effort\` is passed: on the session's own model the agent works at the effort picked in the session" "$WORKS"
 assert_grep "exception: no name to pass" '- The family of the session is none of these four: leave `model` out and say so.' "$WORKS"
 assert_grep "exception: a model of the user" '- The user named a model for such an agent in the conversation: use that one.' "$WORKS"
@@ -168,7 +168,7 @@ assert_grep "… and the next one is on the new family" 'Agents dispatched from 
 
 # spectra-scenario: parallel-orchestration / The report names the agents and their model / what the line says
 REPORTED="$(grep -F '**In the report**' <<<"$TOLD")"
-assert_grep "one entry for each model, with the reason for another one" 'one entry for each model. An entry on another model than the session has when the report is printed says why: `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
+assert_grep "one entry for each model, with the reason for another one" 'It counts the agents that the main agent dispatched itself, one entry for each model. An entry on another model than the session has when the report is printed says why: `Agents: 2 on fable (diagnosis, implementation); 1 on sonnet (tests; named by the user)`' "$REPORTED"
 assert_grep "… also when the session changed after the dispatch" '`Agents: 1 on opus (implementation; dispatched before the session changed to fable); 1 on fable (fix)`' "$REPORTED"
 assert_grep "a family without a name is default, with that reason" '`Agents: 1 on default (fix; the family of the session has no name to pass)`' "$REPORTED"
 assert_grep "numbers that nobody can tell are not taken for none" 'the line is `Agents: not known`. No line when there was none.' "$REPORTED"
