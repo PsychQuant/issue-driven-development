@@ -1091,6 +1091,9 @@ done <<'ROWS'
 C:\Users\alice\x.log
 "C:\\Users\\alice\\x.log"
 c:\users\alice
+c:/users/alice/x.log
+C:\Users/alice/x.log
+C:/Users\alice\x.log
 ROWS
 for lv in warn light; do
   idn comment 5 --repo o/r --body "see $LH/alice/x.log and $WH\\bob\\x.log" --scrub-attested "$lv"
@@ -1109,6 +1112,15 @@ assert_exit "enforce: a home path in the body of a pull request is refused" 10 "
 for before in '路徑' '`' '(' '"' 'log=' 'host:' '**' '>' 'file://' '-I' '-L' 'file=@' '{"line":"failed\n' 'one\r' 'one\t'; do
   idn check --body "see ${before}$LH/alice/x.log" "${ATTE[@]}"
   assert_exit "enforce: a home path directly after $before is refused" 10 "$RC"
+done
+for before in '路徑' '`' '(' '"' 'log=' 'host:' '-I' '-L' '{"line":"failed\n' 'one\r' 'one\t'; do
+  idn check --body "see ${before}$WH\alice\x.log" "${ATTE[@]}"
+  assert_exit "enforce: a Windows home path directly after $before is refused" 10 "$RC"
+done
+# an account name may start with a digit or an underscore
+for who in 7alice _alice; do
+  idn check --body "see $LH/$who/x.log" "${ATTE[@]}"; assert_exit "enforce: the Linux account $who is found" 10 "$RC"
+  idn check --body "see $WH\\$who\\x.log" "${ATTE[@]}"; assert_exit "enforce: the Windows account $who is found" 10 "$RC"
 done
 # a placeholder, a web address, a folder of a project, a path below a variable: not a home path
 while IFS= read -r text; do
@@ -1129,15 +1141,40 @@ a_$LH/x ~$LH/x \$$LH/x \${R}$LH/x http://$LH/x \$(pwd)$LH/x a[0]$LH/x %R%$LH/x a
 C:\Users\<name>\x
 C:\Users\%USERNAME%\x
 App\Users\Controller
+FooC:\Users\alice
 ROWS
 # accounts of CI services, container images and the system: a closed list
-SHARED="user runner vsts circleci travis gitlab-runner jenkins vscode codespace gitpod node jovyan linuxbrew public default runneradmin vssadministrator containeradministrator containeruser"
+SHARED="user runner vsts circleci gitlab-runner vscode codespace gitpod node jovyan linuxbrew public default runneradmin vssadministrator containeradministrator containeruser"
 TEXT=""; for who in $SHARED; do TEXT+="$LH/$who/work"$'\n'"$WH\\$who\\work"$'\n'; done
 idn comment 5 --repo o/r --body "$TEXT" "${ATTE[@]}"
 assert_exit "enforce: the accounts of the closed list are sent, on Linux and on Windows" 0 "$RC"; assert_eq "… without a warning" "" "$(cat "$WORK/err")"
 idn comment 5 --repo o/r --body "It runs in $LH/runner. On Windows in $WH\\RunnerAdmin." "${ATTE[@]}"
 assert_exit "enforce: … at the end of a sentence and in another letter case too" 0 "$RC"
 idn comment 5 --repo o/r --body "see $LH/runner2/x" "${ATTE[@]}"; assert_exit "enforce: the list is not extended by likeness" 10 "$RC"
+for who in travis jenkins; do
+  idn comment 5 --repo o/r --body "see $LH/$who/x" "${ATTE[@]}"; assert_exit "enforce: $who is a name of people too: not on the list" 10 "$RC"
+done
+# the limits the requirement names: what is not found, and what is refused by mistake
+while IFS= read -r text; do
+  idn check --body "see $text" "${ATTE[@]}"; assert_exit "enforce, a known limit: '$text' is not found" 0 "$RC"
+done <<ROWS
+cmake -S$LH/alice/src
+[ERROR]$LH/alice/x.log
+file://localhost$LH/alice/x.log
+/var$LH/alice/x.log
+\\$LH\\/alice\\/x.log
+\\Users\\alice\\x.log
+$WH\\User Smith\\x.log
+ROWS
+while IFS= read -r text; do
+  idn check --body "see $text" "${ATTE[@]}"; assert_exit "enforce, a known limit: '$text' is refused" 10 "$RC"
+done <<ROWS
+GET $LH/news
+https://example.com/?next=$LH/news
+https://example.com/路徑$LH/news
+$WH\\All Users\\x
+$WH\\CONTAI~1\\x
+ROWS
 # a confirmed path
 idn comment 5 --repo o/r --body "see $LH/alice/x.log" --email-attested "$LH/alice" "${ATTE[@]}"
 assert_exit "enforce: a home path named by --email-attested is sent" 0 "$RC"
@@ -1145,6 +1182,19 @@ assert_eq "… and the flag does not reach gh" 0 "$(grep -c -- 'email-attested' 
 idn comment 5 --repo o/r --body "see $LH/alice/x.log and $WH\\bob\\x.log" --email-attested='c:\users\BOB' "${ATTE[@]}"
 assert_exit "enforce: a home path the flag does not name is still refused" 10 "$RC"
 assert_grep "… and only that one is named" "$LH/alice" "$(cat "$WORK/err")"; refute_grep "… the confirmed one is not" "bob" "$(cat "$WORK/err")"
+idn check --body "see $WH\\john one\\x and $WH\\john two\\x" --email-attested "$WH\\john" "${ATTE[@]}"
+assert_exit "enforce, a known limit: one confirmed path releases every account that begins with the same part" 0 "$RC"
+# the check itself cannot run: a python3 that fails for this step alone
+mkdir -p "$WORK/py-953"; printf '#!/bin/sh\ncase " $* " in *" identifiers "*) exit 3 ;; esac\nexec "%s" "$@"\n' "$PYREAL" > "$WORK/py-953/python3"
+chmod +x "$WORK/py-953/python3"
+for lv in enforce warn light; do
+  calls_reset; PATH="$WORK/py-953:$PATH" bash "$SCRIPT" comment 5 --repo o/r --body "plain words here" --scrub-attested "$lv" >/dev/null 2>"$WORK/err"
+  assert_exit "$lv: the check cannot run: refused (exit 12)" 12 $?; assert_eq "… nothing was sent" 0 "$(ncalls)"
+  assert_grep "… and the message says which check" "could not be checked for email addresses and home paths" "$(cat "$WORK/err")"
+done
+# spectra-scenario: gh-egress-identifier-net / A log line with a home path goes to a repository the user cannot write to / home paths in texts put together at random
+OUT="$(python3 -I "$HERE/home-paths-random.py" "$SCRIPT")"; RC=$?
+assert_exit "enforce: texts put together at random: exactly the paths built to count are named" 0 "$RC"; [ "$RC" = 0 ] || printf '%s\n' "$OUT"
 # the macOS form is as strict as before: every level, every account, never released
 for lv in warn light; do for who in alice runner; do
   idn comment 5 --repo o/r --body "see $MH/$who/x" --email-attested "$MH/$who" --scrub-attested "$lv"
