@@ -411,7 +411,7 @@ echo "spec-stage: the trace blocks of earlier changes stay (#913)"
 CAP() { printf '%s' "$R/openspec/specs/cap/spec.md"; }
 bl() { printf '<!-- @trace\\nsource: %s\\nupdated: 2026-01-01\\ncode:\\n  - %s\\ntests:\\n  - t.sh\\n-->' "$1" "$2"; }   # source file → a block, for %b
 older() { # requirement → the changes named by its trace blocks, without the one being archived
-  awk -v r="### Requirement: $1" '{sub(/\r$/, "")} $0 == r {on = 1; next} /^### /{on = 0} on && /^source: / && $2 != "idd-7-x" {print $2}' "$(CAP)" | paste -s -d ' ' -
+  awk -v r="### Requirement: $1" '{sub(/\r$/, "")} $0 == r {on = 1; next} /^### Requirement: /{on = 0} on && /^source: / && $2 != "idd-7-x" {print $2}' "$(CAP)" | paste -s -d ' ' -
 }
 back() { # label, delta, main spec at HEAD, main spec after the archive, requirement, want: the older blocks it has then
   arch "$2" "$3" "$4"; settle; assert_eq "$1 → ${6:-none}" "ok|$6" "$(f .status)|$(older "$5")"
@@ -435,14 +435,23 @@ back "renamed and modified" "$MOVE\n${MOD/Alpha/Omega}" "$HA\n\n$OLD1\n$END" "$P
 back "renamed, and a new Alpha added: the block goes to Omega" "$MOVE\n## ADDED Requirements\n\n$MORE" "$HA\n\n$OLD1\n$END" "$P0$OMEGA$END\n---\n$MORE" Omega idd-1-x
 assert_eq "… and not to the new Alpha" "" "$(older Alpha)"
 back "removed, and a new Alpha added" "## REMOVED Requirements\n\n$REQ_A\n## ADDED Requirements\n\n$MORE" "$HA\n\n$OLD1\n$END" "$P0$REQ_B\n---\n$MORE" Alpha ""
+PART='\n### Part\n\nWhy it is so.\n'
+back "a heading of the third level in its text" "$MOD$PART" "$HA$PART\n\n$OLD1\n$END" "$P0$MORE$PART$END" Alpha idd-1-x
+assert_eq "… the blocks stand behind the whole text" "$(printf '%b' "$P0$MORE$PART\n\n$OLD1\n\n\n$OWN\n$END")" "$(cat "$(CAP)")"
+back "… only the block of this change, behind that text" "$MOD$PART" "$HA$PART\n\n$OLD1\n$END" "$P0$MORE$PART\n\n$OWN\n$END" Alpha idd-1-x
+assert_eq "… it is written once" "$(printf '%b' "$P0$MORE$PART\n\n$OLD1\n\n\n$OWN\n$END")" "$(cat "$(CAP)")"
+back "… renamed" "$MOVE" "$HA$PART\n\n$OLD1\n$END" "$P0$OMEGA$PART$END" Omega idd-1-x
 back "a block only inside a code fence" "$MOD" "$HA\n\`\`\`\n$OLD1\n\`\`\`\n$END" "$P0$MORE$END" Alpha ""
+SHUT="\n\`\`\`\nx\n\`\`\`\n"; OPEN_AT_HEAD="$HA\n\`\`\`\nx\n\n$OLD1\n$END\n\n$OLD2\n"
+arch "$MOD$SHUT" "$OPEN_AT_HEAD" "$P0$MORE$SHUT$END\n\n$OLD2\n"; settle
+assert_eq "a code fence that never closed at HEAD: the block behind it is named, and the one that is still there is not" "ok|cap / Alpha|cap / source: idd-1-x" "$(f .status)|$(f '.trace_written | join(",")')|$(f '.trace_missing | join(",")')"
 assert_grep "the contract says what trace_written names" '`trace_written`' "$S5C"
 CR="$P0$MORE$END"; back "lines that end in a carriage return and a line feed" "$MOD" "${HA//\\n/\\r\\n}\r\n\r\n${OLD1//\\n/\\r\\n}\r\n${END//\\n/\\r\\n}" "${CR//\\n/\\r\\n}" Alpha idd-1-x
 
 echo "spec-stage: a requirement of the change gets a trace block (#915)"
 # spectra-scenario: spec-on-every-issue / the work was committed before the archive / which requirements get a trace block of the change
 own() { # requirement → the files listed by its trace block of this change; "none" without such a block, "empty" when it lists nothing
-  awk -v r="### Requirement: $1" '$0 == r {on = 1; next} /^### /{on = 0} on && $0 == "source: idd-7-x" {n++; mine = 1} /^-->$/ {mine = 0}
+  awk -v r="### Requirement: $1" '$0 == r {on = 1; next} /^### Requirement: /{on = 0} on && $0 == "source: idd-7-x" {n++; mine = 1} /^-->$/ {mine = 0}
     on && mine && /^  - / {l = l (l == "" ? "" : " ") substr($0, 5)} END {if (n > 1) print n " blocks"; else if (!n) print "none"; else print (l == "" ? "empty" : l)}' "$(CAP)"
 }
 says() { printf '%s|%s|%s|%s' "$(f .status)" "$RC" "$(f '.trace_written | join(",")')" "$(f '.trace_missing | join(",")')"; }
@@ -476,6 +485,9 @@ arch "$ADD" "$P0$REQ_A" "$BOTH"; BLOB=$(echo x | git -C "$R" hash-object -w --st
 { printf '100644 %s\tb\377d.py\0' "$BLOB"; printf '100644 %s\tx-->.py\0' "$BLOB"; printf '100644 %s\tx--!>.py\0' "$BLOB"; printf '100644 %s\tx\ny.py\0' "$BLOB"; } | git -C "$R" update-index -z --index-info; git -C "$R" commit -qm "names (#7)"
 git -C "$R" ls-files -z | git -C "$R" update-index -z --skip-worktree --stdin; settle
 assert_eq "names that are not UTF-8, hold -->, --!> or a line end: left out" "a.py|ok|0|cap / Beta|" "$(own Beta)|$(says)"
+arch "$ADD$PART" "$P0$REQ_A" "$BOTH$PART"; settle; assert_eq "a heading of the third level in its text: the block stands behind the whole text" "$(printf '%b' "$BOTH$PART\n\n$OWN\n")" "$(cat "$(CAP)")"
+arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH${SHUT/x/$OWN}"; settle; assert_eq "its block stands in a code fence: one more, behind the text" "$(printf '%b' "$BOTH${SHUT/x/$OWN}\n\n$OWN\n")|ok|0|cap / Beta|" "$(cat "$(CAP)")|$(says)"
+arch "$ADD$SHUT" "$P0$REQ_A" "$BOTH${SHUT/x/$OWN}"; git -C "$R" commit -q --amend -m "work without a number"; settle; assert_eq "… and no commit names the issue: the answer names it" "ok|0||cap / Beta" "$(says)"
 assert_grep "the contract prints what trace_missing names" '`trace_missing`' "$S5C"
 
 echo "spec-stage: a text that only begins a trace block (#912, #913)"
@@ -494,10 +506,37 @@ begins "outside a code fence, a heading or the next block follows" "$BEGIN\nsour
 TAIL="\n$BEGIN\nsource: idd-7-x\n\nMore text.\n"; arch "$MOD$TAIL" "$HA" "$P0$MORE$TAIL"; settle
 assert_eq "it stands in the changed requirement: the block of this change goes behind the text, not in front of it" "$(printf '%b' "$P0$MORE$TAIL\n\n$OWN\n")" "$(cat "$(CAP)")"
 begins "a code fence shows a whole block" "\`\`\`$T_\`\`\`"
+ODD_LINES='a\rb\n--!>\n##\n##\tpart'; ed "a carriage return, --!>, ## alone and ## with a tab do not end a block" "$A_${T_/code:/$ODD_LINES one}" "$A_${T_/code:/$ODD_LINES two}" ok
 PAD=$(python3 -c 'print("<!-- @trace\\n" * 40000, end="")')   # #912: each of these was read up to the end of the spec, for minutes
 repo; mkdir -p "$R/openspec/specs/cap"; printf '%b' "$P0$REQ_A\n$PAD" > "$R/openspec/specs/cap/spec.md"; commit; B=$(git -C "$R" rev-parse HEAD); echo "One more." >> "$R/openspec/specs/cap/spec.md"; commit
 run python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], timeout=60).returncode)' python3 "$SC" links --base "$B" --cwd "$R"
 assert_eq "40000 first lines: an answer within a minute" "missing|1" "$(f .status)|$RC"
+
+# spectra-scenario: spec-on-every-issue / the name of a file breaks the block of the change / odd names in the block of the change
+odd() { # label, delta, main spec at HEAD, main spec after the archive, the name of a second private file, want: ok, or the requirement that is named
+  arch "$2" "$3" "$4"; python3 - "$(CAP)" "$5" <<'PY'
+import sys
+path, name = sys.argv[1:]
+with open(path, encoding="utf-8", newline="") as file:
+    text = file.read()
+with open(path, "w", encoding="utf-8", newline="") as file:
+    file.write(text.replace("  - a.py\n", f"  - a.py\n  - mail/{name}\n  - mail/secret.md\n"))
+PY
+  cp "$(CAP)" "$W/once.md"; settle
+  if [ "$6" = ok ]; then assert_eq "$1: both names are out, and the answer says so" "a.py|ok|0|2" "$(listed)|$(f .status)|$RC|$(f '.untraced | length')"; return; fi
+  assert_eq "$1: mismatch, and nothing is written" "mismatch|1|same" "$(f .status)|$RC|$(cmp -s "$W/once.md" "$(CAP)" && echo same)"
+  assert_grep "… it names the capability and the requirement" "cap: the requirement \`$6\` holds lines of a trace block" "$(f '.mismatch | join(" ")')"
+}
+RENAMED="$P0$OMEGA\n\n$OWN\n"
+odd "renamed, a carriage return in a name" "$MOVE" "$HA" "$RENAMED" $'a\rb.md' ok
+odd "modified, the same" "$MOD" "$HA" "$P0$MORE\n\n$OWN\n" $'a\rb.md' ok
+odd "added, the same" "$ADD" "$P0$REQ_A" "$BOTH\n\n$OWN\n" $'a\rb.md' ok
+odd "renamed, --> in a name" "$MOVE" "$HA" "$RENAMED" 'Anna --> payroll.md' Omega
+odd "renamed, a line feed and a heading in a name" "$MOVE" "$HA" "$RENAMED" $'c\n# d.md' Omega
+odd "renamed, a line feed and --> in a name" "$MOVE" "$HA" "$RENAMED" $'c\n-->d.md' Omega
+odd "modified, the block behind a heading of the third level" "$MOD$PART" "$HA" "$P0$MORE$PART\n\n$OWN\n" 'Anna --> payroll.md' Alpha
+odd "renamed, its text shows the first lines of a block" "$MOVE" "$HA$TAIL" "$P0$OMEGA$TAIL\n\n$OWN\n" plain.md ok
+assert_grep "the contract names it under mismatch" '追溯區塊' "$(printf '%s\n' "$S5C" | grep '^ *- `mismatch`')"
 
 # spectra-scenario: spec-on-every-issue / a spec shows how a trace block begins / specs made at random
 SEEDS="1 2 3"; random() { python3 "$HERE/random_specs.py" "$@"; }
@@ -508,6 +547,10 @@ for seed in $SEEDS; do
   SAID=$(random settle "$seed" check "$R"); assert_eq "… archive-settle keeps every line outside them, and each changed requirement has one" "0|ok|" "$?|$(f .status)|$SAID"
   cp -R "$R/openspec" "$W/once-$seed"; settle
   assert_eq "… and writes nothing the second time" "ok|0||||same" "$(says)|$(f '.untraced | join(",")')|$(diff -r "$W/once-$seed" "$R/openspec" > /dev/null && echo same)"
+  repo; random names "$seed" before "$R"; commit "work (#7)"; random names "$seed" after "$R"; cp -R "$R/openspec" "$W/names-$seed"; settle
+  SAID=$(random names "$seed" check "$OUT"); assert_eq "… with odd names in the blocks of the change it names the capabilities with a block that is broken, and writes nothing" "0|mismatch||same" "$?|$(f .status)|$SAID|$(diff -r "$W/names-$seed" "$R/openspec" > /dev/null && echo same)"
+  for cap in $(f '.mismatch[]' | sed 's/:.*//' | sort -u); do rm -r "$R/openspec/changes/archive/2026-01-02-idd-7-x/specs/$cap"; git -C "$R" checkout -q -- "openspec/specs/$cap"; done; settle
+  assert_eq "… without them no private name is left" "ok|" "$(f .status)|$(grep -rl secret "$R/openspec/specs")"
 done
 
 echo "spec-stage: a main spec with a code fence that stays open (#913)"
@@ -518,6 +561,7 @@ open_end() { # label, delta, main spec at HEAD, main spec after the archive
   assert_grep "… it says why" "cap: a code fence in the main spec never closes" "$(f '.mismatch | join(" ")')"
 }
 open_end "the change opened it" "## MODIFIED Requirements\n\n$OPENED" "$HA" "$P0$OPENED"
+open_end "an added requirement opened it" "$ADD\n\`\`\`\nx\n" "$P0$REQ_A" "$BOTH\n\`\`\`\nx\n"
 open_end "it was open at HEAD" "$MOD" "$HA$END\n~~~\n" "$P0$MORE$END\n~~~\n"
 assert_grep "the contract names it under mismatch" '程式碼圍欄' "$(printf '%s\n' "$S5C" | grep '^ *- `mismatch`')"
 

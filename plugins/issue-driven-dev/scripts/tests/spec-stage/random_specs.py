@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """random_specs.py (#912, #913) — specs made at random from trace blocks, texts that only begin one, fences and lists.
 
-  random_specs.py <links | settle> <seed> <before | after> <repository>   write the specs of this moment
-  random_specs.py links <seed> check <answer>                             is it what the slow reading says?
-  random_specs.py settle <seed> check <repository>                        the same for the specs that are left
+  random_specs.py <links | settle | names> <seed> <before | after> <repository>   write the specs of this moment
+  random_specs.py <links | names> <seed> check <answer>     is it what the slow reading, or the names in the blocks, say?
+  random_specs.py settle <seed> check <repository>          the same for the specs that are left
 
-links: `after` changes some lines of `before`. settle: `after` is what an archive of the change idd-7-x leaves.
-make-cases.py of spec-change-parity takes the same specs, to compare the two versions.
+links: `after` changes some lines of `before`. settle: `after` is what an archive of the change idd-7-x leaves. names: the
+same with a block of that change in every capability, which lists private files (`secret…`), one of them with an odd name
+that breaks the block or not. make-cases.py of spec-change-parity takes the same specs, to compare the two versions.
 
 The check prints the seed and the requirement of the first wrong answer and ends with 1. What belongs to a trace block is
 decided by `blocks` below, which looks at every line behind an opening line and uses nothing of the program.
@@ -19,14 +20,18 @@ from pathlib import Path
 
 CAPABILITIES, NAMES = 12, [f"R{number}" for number in range(1, 9)]
 OPEN, CLOSE, OWN = "<!-- @trace", "-->", "idd-7-x"
+# What an odd name holds. A line feed with other text behind it is not here: it breaks no block, and that text stays in it,
+# as it did before.
+HARMLESS, BREAKING = ("\r", "--!>"), (" --> ", "\n# ", "\n-->", "\n```", "\n<!-- @trace\n", "\n### Requirement: R1\n")
 SPECS, ARCHIVE = "openspec/specs", "openspec/changes/archive/2026-01-02-idd-7-x/specs"
 
 
 # ── making ──────────────────────────────────────────────────────────────────
 
 class Maker:
-    def __init__(self, seed):
-        self.random, self.count = random.Random(seed), 0
+    def __init__(self, seed, *headings):
+        """headings: lines that the text of a requirement can hold beside the others"""
+        self.random, self.count, self.headings = random.Random(seed), 0, headings
 
     def number(self):
         self.count += 1
@@ -47,7 +52,7 @@ class Maker:
             [f"The server SHALL refuse request {self.number()}."],
             [f"- request {self.number()}", f"  - without token {self.number()}", f"  - with token {self.number()}"],
             [f"#### Request {self.number()}"], ["<!-- a note -->"],
-            ["<!-- a note", f"  - of part {self.number()}", CLOSE], ["---"], [""],
+            ["<!-- a note", f"  - of part {self.number()}", CLOSE], ["---"], [""], *([line] for line in self.headings),
         ))
 
     def fence(self):
@@ -99,7 +104,7 @@ def links(seed):
 
 def settle(seed):
     """({path: spec at HEAD}, {path: file that the archive leaves})"""
-    make, before, after = Maker(seed), {"a.py": "1\n"}, {}
+    make, before, after = Maker(seed, "### Part", "# Part"), {"a.py": "1\n"}, {}
     for number in range(CAPABILITIES):
         old = {name: make.with_blocks(make.body()) for name in NAMES}
         new, delta = dict(old), {}
@@ -113,6 +118,28 @@ def settle(seed):
         before[f"{SPECS}/cap-{number}/spec.md"] = spec(old)
         after[f"{SPECS}/cap-{number}/spec.md"] = spec(new)
         after[f"{ARCHIVE}/cap-{number}/spec.md"] = "\n".join(lines)
+    return before, after
+
+
+def names(seed):
+    """The same as settle. Every capability has one requirement that the change modifies or only renames, with a block."""
+    make, before, after = Maker(seed, "### Part", "# Part"), {"a.py": "1\n"}, {}
+    for number in range(CAPABILITIES):
+        old = {name: make.with_blocks(make.body()) for name in NAMES}
+        odd = [make.random.choice(make.random.choice((HARMLESS, BREAKING))), "", ""]
+        make.random.shuffle(odd)
+        private = [f"  - secret{make.number()}{part}x.md" for part in odd]
+        own = ["", "", OPEN, f"source: {OWN}", "updated: 2026-01-01", "code:", "  - a.py", *private, CLOSE]
+        name = make.random.choice(NAMES)
+        if make.random.random() < 0.5:
+            body = make.body()
+            new = {**old, name: body + own}
+            delta = ["## MODIFIED Requirements", "", f"### Requirement: {name}", *body, ""]
+        else:
+            new = {"New" if key == name else key: body + own if key == name else body for key, body in old.items()}
+            delta = ["## RENAMED Requirements", "", f"- FROM: ### Requirement: {name}", "  TO: ### Requirement: New", ""]
+        before[f"{SPECS}/cap-{number}/spec.md"], after[f"{SPECS}/cap-{number}/spec.md"] = spec(old), spec(new)
+        after[f"{ARCHIVE}/cap-{number}/spec.md"] = "\n".join(delta)
     return before, after
 
 
@@ -191,8 +218,20 @@ def check_settle(seed, root):
     return None
 
 
+def check_names(seed, answer):
+    """Is every capability named whose specs hold a name that breaks the block, and no other one?"""
+    said = {line.split(":")[0] for line in json.loads(answer).get("mismatch", [])}
+    _, after = names(seed)
+    for path in (p for p in after if p.startswith(SPECS)):
+        capability = path.split("/")[2]
+        listed = after[path].split("  - a.py\n")[1].split(f"\n{CLOSE}\n")[0]
+        if any(part in listed for part in BREAKING) != (capability in said):
+            return f"{capability} is {'' if capability in said else 'not '}named", [repr(listed)]
+    return None
+
+
 def main(kind, seed, moment, place):
-    make, check = {"links": (links, check_links), "settle": (settle, check_settle)}[kind]
+    make, check = {"links": (links, check_links), "settle": (settle, check_settle), "names": (names, check_names)}[kind]
     if moment != "check":
         for path, text in make(int(seed))[moment == "after"].items():
             path = Path(place) / path

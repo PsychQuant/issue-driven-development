@@ -202,6 +202,20 @@ case("archive-settle-no-commit", *settled, commits=[start, ("b", {"a.py": "1"})]
 open_end = f"{beta}\n```\n{TRACE}\n"
 case("archive-settle-open-fence", *settled, commits=[start, ("b (#7)", {"a.py": "1"})], files={
     archive + "specs/cap/spec.md": f"## ADDED Requirements\n\n{open_end}", "openspec/specs/cap/spec.md": f"{SPEC}\n---\n{open_end}"})
+# a `###` heading in the text; a fence that was open at HEAD; names of files that do and do not break the block (#912, #913)
+part, fence = "\n### Part\n\nWhy.\n", "\n```\nx\n"
+renamed = "## RENAMED Requirements\n\n- FROM: ### Requirement: Beta\n  TO: ### Requirement: New\n"
+changed, old = beta.replace("new", "newer"), f"{SPEC}\n---\n{beta}"
+for name, text, head, left in (
+    ("heading", f"## MODIFIED Requirements\n\n{changed}{part}", f"{part}\n\n{earlier}\n", f"{changed}{part}"),
+    ("heading-own", f"## ADDED Requirements\n\n{beta}{part}", None, f"{beta}{part}\n\n{TRACE}\n"),
+    ("fence-closed", f"## MODIFIED Requirements\n\n{beta}{fence}```\n", f"{fence}\n{earlier}\n", f"{beta}{fence}```\n"),
+    ("odd-name", renamed, "", f"{beta.replace('Beta', 'New')}\n{TRACE.replace('other.py', 'x\ry.md')}\n"),
+    ("broken-name", renamed, "", f"{beta.replace('Beta', 'New')}\n{TRACE.replace('other.py', 'x --> y.md')}\n"),
+):
+    case(f"archive-settle-{name}", *settled, files={
+        archive + "specs/cap/spec.md": text, "openspec/specs/cap/spec.md": f"{SPEC}\n---\n{left}"},
+         commits=[("a", {"openspec/specs/cap/spec.md": SPEC if head is None else old + head}), ("b (#7)", {"a.py": "1"})])
 case("archive-settle-mismatch", *settled, commits=[start], files={archive + "specs/cap/spec.md": delta})
 case("archive-settle-none", *settled, commits=[start])
 
@@ -211,6 +225,8 @@ for seed in (1, 2, 3):
     case(f"links-random-{seed}", *links, commits=[("a", old), ("b", new)])
     old, new = random_specs.settle(seed)
     case(f"archive-settle-random-{seed}", *settled, commits=[("a (#7)", old)], files=new)
+    old, new = random_specs.names(seed)
+    case(f"archive-settle-names-{seed}", *settled, commits=[("a (#7)", old)], files=new)
 
 # init and preflight
 made = (
