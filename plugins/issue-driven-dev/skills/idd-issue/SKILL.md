@@ -441,7 +441,7 @@ for src_path in ${PASTED_IMAGE_PATHS[@]+"${PASTED_IMAGE_PATHS[@]}"}; do
   # is the actual unique pathname. The .png extension is appended after mktemp returns
   # to preserve mime detection downstream.
   staged_base=$(mktemp /tmp/idd-issue-attachments/issue_pending_XXXXXX) || {
-    printf '✗ mktemp failed for /tmp/idd-issue-attachments — skipping %s\n' "$src_path" >&2
+    printf '✗ mktemp failed — skipping %s\n' "$src_path" >&2
     continue
   }
   staged_path="${staged_base}.png"   # renamed so the .png extension is present
