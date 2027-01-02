@@ -326,11 +326,13 @@ cut_block() { # skill, heading, n → the n-th bash block below the heading, its
   awk -v h="$2" -v n="$3" 'index($0, h) == 1 { on = 1; next } on && /^### / { exit }
     on && /^```bash$/ { c++; f = (c == n); next } /^```$/ { f = 0 } on && f' "$SK/$1/SKILL.md" \
     | sed -e "s|'<N>'|'42'|" -e "s|'<OWNER/REPO>'|'o/r'|" -e "s|'<FILE>'|'$W/answers.json'|" -e "s|'<SCRUB>'|'warn'|" \
-      -e "s|'<CWD>'|'${CWD_VALUE:-$W/clone}'|"
+      -e "s|'<CWD>'|'${CWD_VALUE:-$W/clone}'|" -e "s/'<yes|no>'/'${DIRECTIVE:-no}'/"
 }
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate.sh"
 CWD_VALUE="$W/clone/sub" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-sub.sh"
 CWD_VALUE="$W/gone" cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-gone.sh"
+DIRECTIVE=yes cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 1 > "$W/gate-run.sh"
+DIRECTIVE=yes cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-run.sh"
 cut_block idd-diagnose '### Step 0.5: Clarity Surface PR Gate' 2 > "$W/gate-answers.sh"
 cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask.sh"
 CWD_VALUE="$W/gone" cut_block idd-clarify '### Step 6.5: ' 1 > "$W/ask-gone.sh"
@@ -459,13 +461,19 @@ for sh in $SHELLS; do
 
   # spectra-scenario: idd-diagnose-clarity-gate / A run asks and nobody answers
   state mark "$W/clone"; (export HOME="$W/home"; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null)
-  run "$sh" gate; assert_eq "D29c a run with a question list: the rows are asked, marker or not" "10|1 2" "$RC|$(field row)"
-  run "$sh" ask; assert_eq "D29d … after a scan as well" "10|1 2" "$RC|$(field row)"
-  run "$sh" gate PUSH=false; assert_eq "D29e … but not without write access: refused as before" "1|" "$RC|$(field row)"
+  run "$sh" gate-run; assert_eq "D29c a run with a question list: the rows are asked, marker or not" "10|1 2" "$RC|$(field row)"
+  run "$sh" ask-run; assert_eq "D29d … after a scan as well" "10|1 2" "$RC|$(field row)"
+  run "$sh" gate-run PUSH=false; assert_eq "D29e … but not without write access: refused as before" "1|" "$RC|$(field row)"
   answers resolved defer; run "$sh" gate-answers
   assert_eq "D29f nobody answered one of them: written, and the diagnosis goes on" "0|yes" "$RC|$(sent)"
   assert_grep "D29g … as deferred with the registered reason" "DEFERRED_AUTO=1" "$OUT"
-  (export HOME="$W/home"; python3 -I "$PLUGIN/scripts/run-questions.py" end > /dev/null); state clear "$W/clone"
+  printf '%s' "$ONE_AUTO" > "$BODY_FILE"; run "$sh" gate-run; assert_eq "D29h a row an earlier run deferred is asked again" "10|1" "$RC|$(field row)"
+  # a run broken off with Esc: its list is open and its marker is here, and a person calls the skill themselves
+  printf '%s' "$TWO" > "$BODY_FILE"; run "$sh" gate; assert_eq "D29j the skill a person calls asks as it always did" "10|1 2" "$RC|$(field row)"
+  assert_grep "D29k … and says that the list was left over" "broken off is ended" "$ERR"
+  state mark "$W/clone"; run "$sh" gate-run; assert_eq "D29l … that list is ended: the directive alone is no run" "1|" "$RC|$(field row)"
+  state clear "$W/clone"; sed "s/DIRECTIVE='yes'/DIRECTIVE='<yes|no>'/" "$W/gate-run.sh" > "$W/gate-unfilled.sh"
+  run "$sh" gate-unfilled; assert_exit "D29m DIRECTIVE not filled in → stops" 1 "$RC"
 
   # spectra-scenario: idd-diagnose-clarity-gate / The body already mentions somebody / which logins are attested
   printf '%s' "$MENTIONED" > "$BODY_FILE"; answers resolved resolved

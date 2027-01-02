@@ -361,14 +361,28 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/target-place.py" sweep --repo '<owner/
 
 ### Step 4: EnterPlanMode → present plan → ExitPlanMode for approval
 
-**run 裡（#918）**：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" active` 以 0 結束時不呼叫 `EnterPlanMode`（hook 也會拒絕）。Implementation Plan 在 Step 2 已經貼到 issue；把全文印在回覆裡，照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site plan-approval`，選項是核准、修改、不做，`default:` 是「照這份計畫實作」），等一次：
+**先看是不是在 run 裡（#918）**：把 Step 2 貼出的 Implementation Plan 全文用 Write 工具寫到 repo 以外的暫存檔，再跑這一段。使用者自己叫 `/idd-plan` 時 `DIRECTIVE` 是 `no`：它會先結束被中斷的 run 留下的問題清單，計畫照常要人核准。
+
+```bash
+CWD='<CWD>'; PLAN='<FILE>'; DIRECTIVE='<yes|no>'   # 區塊自己帶值（#414），保留單引號；CWD 沒有帶 `--cwd` 就是目前的資料夾；DIRECTIVE：args 帶 UNATTENDED MODE directive 寫 yes，沒有寫 no
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" file="$PLAN" || exit 1
+case "$DIRECTIVE" in yes|no) ;; *) echo "Step 4: DIRECTIVE was not filled in: yes or no" >&2; exit 1 ;; esac
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || exit 1
+if idd_in_run "$DIRECTIVE" "$CWD"; then
+  SUBJECT=$(idd_cloud_shown_sum "$PLAN") && [ -n "$SUBJECT" ] || { echo "Step 4: the digest of the plan could not be computed" >&2; exit 1; }
+  echo "→ Step 4: in a run: print the plan and ask (--site plan-approval --subject plan-$SUBJECT)"
+elif [ "$DIRECTIVE" = yes ]; then echo "→ Step 4: a run without a question list: nobody is asked; go on as if nobody answered"
+else echo "→ Step 4: not in a run: EnterPlanMode"; fi
+```
+
+**印出 `in a run` 時**不呼叫 `EnterPlanMode`（hook 也會拒絕）。把計畫全文印在回覆裡，照 [`references/run-questions.md`](../../references/run-questions.md)問（`--site plan-approval`，`--subject` 照抄區塊印的，選項是核准、修改、不做，`default:` 是「照這份計畫實作」），等一次：
 
 - 核准 → 照 Step 5 的 Approved。
-- 修改 → 改 Implementation Plan 留言，再問一次（同一個 `--site`）。
+- 修改 → 改 Implementation Plan 留言與那個暫存檔，再跑一次上面的區塊，用新的 `--subject` 再問一次：改過的計畫是新的一題，先前的回答不算數。
 - 不做 → 照 Step 5 的 Aborted，run 停下。
 - 沒人回答 → 照 Step 5 的 Approved 往下，並在 Implementation Plan 留言加一行 `**Approval**: 沒有人回答，照計畫實作（/idd-all run）`。沒有核准的計畫不擋合併。
 
-呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
+**印出 `not in a run` 時**，呼叫 `EnterPlanMode` 工具進入 plan mode（read-only tool set 鎖定）。然後在 plan-mode 的視窗呈現完整 Implementation Plan markdown，並透過 `ExitPlanMode` 提交給 user approve。
 
 > **重要**: 在 plan mode 期間 **不能呼叫任何 stateful tool**（Edit / Write / Bash with mutations / gh commenting / etc.）— runtime 會 reject。所以 Implementation Plan comment 必須在 Step 2 就 post 完，Step 4 只用 `EnterPlanMode` / `ExitPlanMode` 這兩個 mode-control tool。
 

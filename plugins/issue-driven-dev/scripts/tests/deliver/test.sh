@@ -58,7 +58,7 @@ fresh commit; ends verify-stopped; assert_eq "no verify judged them" "verify not
 fresh commit; go stop --path PR --reason ci-timeout --security no; assert_eq "a lost branch name is found" "0 $B" "$RC $(prs '.[0].head.ref')"
 
 echo "questions"
-fresh commit; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null
+fresh commit; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r --replace yes > /dev/null
 printf 'Which way?\ndefault: the short one\n' | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site clarity-row --issue 5 > /dev/null; ends open-question
 assert_grep "the questions of the run are in it" "Which way?" "$(body)"
 
@@ -109,7 +109,7 @@ assert_eq "a row for the maintainer" "needs-decision/waiting" "$(word --verify "
 assert_eq "a stop mode that does not merge" "stop-mode/waiting" "$(word --verify clean --review no --mode early --merge no)"
 assert_eq "the section says nothing that leaves the merge to a person, or the other way round (#940)" "" "$(text --verify clean --review no \
   | python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import openpr; print(openpr.waits(sys.stdin.read()))' "$PLUGIN/scripts/lib")"
-python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null; FIRST="$(text --verify clean --review no)"
+python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r --replace yes > /dev/null; FIRST="$(text --verify clean --review no)"
 printf 'May this text go out?\n' | python3 -I "$PLUGIN/scripts/run-questions.py" ask --site pr-check --issue 5 --subject pr-check-1 > /dev/null; sleep 1
 assert_eq "the same state is the same text, also after pr-check asked about it" "$FIRST" "$(text --verify clean --review no)"
 after() { # the result of the close stage → the class the receipt has then

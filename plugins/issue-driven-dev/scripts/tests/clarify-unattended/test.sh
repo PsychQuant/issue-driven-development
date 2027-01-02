@@ -19,10 +19,10 @@ require "Step 4.8.A's block was found in the skill" grep -q 'is_unattended' "$W/
 refute_output_grep "… and it does not test for a terminal" '-t 0' "$W/step.sh"
 
 R="$W/repo"; git_fixture_init "$R"; git -C "$R" commit -q --allow-empty -m x
-decide() { # env-flag(yes|no) → IS_UNATTENDED as the block sets it, run in R with standard input not a terminal
+decide() { # env-flag(yes|no) [directive, default yes] → IS_UNATTENDED as the block sets it, run in R with standard input not a terminal
   ( cd "$R" || exit 1
     if [ "$1" = yes ]; then export IDD_ALL_UNATTENDED=1; else unset IDD_ALL_UNATTENDED; fi
-    CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; printf %s "$IS_UNATTENDED"' _ "$W/step.sh" < /dev/null )
+    CLAUDE_PLUGIN_ROOT="$PLUGIN" bash -c '. "$1"; printf %s "$IS_UNATTENDED"' _ <(sed "s/'<yes|no>'/'${2:-yes}'/" "$W/step.sh") < /dev/null )
 }
 
 echo "clarify-unattended: Step 4.8.A"
@@ -37,5 +37,9 @@ python3 -I "$PLUGIN/scripts/run-questions.py" end > /dev/null
 assert_eq "that run ended: unattended again" "true" "$(decide no)"
 ( . "$PLUGIN/scripts/lib/unattended-state.sh"; clear_unattended "$R" )
 assert_eq "the state file cleared again: attended" "false" "$(decide no)"
+( . "$PLUGIN/scripts/lib/unattended-state.sh"; mark_unattended "$R" idd-all ) 2> /dev/null; python3 -I "$PLUGIN/scripts/run-questions.py" begin --repo o/r > /dev/null
+assert_eq "a run was broken off, and a person calls the skill: attended" "false" "$(decide no no 2> /dev/null)"
+python3 -I "$PLUGIN/scripts/run-questions.py" active > /dev/null; assert_exit "… and its list is ended" 4 $?
+assert_eq "… with its marker" "false" "$(decide no)"
 
 print_summary "clarify-unattended"

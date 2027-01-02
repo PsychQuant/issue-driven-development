@@ -44,6 +44,13 @@ if args[:2] == ["auth", "token"]:
     log("AUTH")
     print("placeholder")
     sys.exit(0)
+if args[:2] == ["pr", "list"] and "--head" in args and os.environ.get("CLAUDE_CODE_REMOTE") != "true":   # close-stage.py before a local push (#982)
+    log("list")
+    with open(os.path.join(D, "state.json"), encoding="utf-8") as fh:
+        pulls = [p for p in json.load(fh)["pulls"] if p["state"] == "open" and p["head"]["ref"] == args[args.index("--head") + 1]]
+    print(json.dumps([{"url": p["html_url"], "isCrossRepository": False, "baseRefName": p["base"]["ref"],
+                       "author": {"login": p["user"]["login"]}} for p in pulls]))
+    sys.exit(0)
 if args[:1] != ["api"] or args[1:2] == ["graphql"]:
     reject(GRAPHQL_403)
 if args[1].startswith("search/"):

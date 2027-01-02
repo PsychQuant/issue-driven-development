@@ -304,7 +304,13 @@ def prs_ok(prs):
     rest mode did that; it goes on with the issues. No new version of the state, so that such a run is still read."""
     return prs is None or (isinstance(prs["done"], bool) and isinstance(prs["left"], list) and all(
         isinstance(p["number"], int) and not isinstance(p["number"], bool) and isinstance(p["reason"], str)
-        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) for p in prs["left"]))
+        and isinstance(p.get("updated", ""), str) and isinstance(p.get("head", ""), str) and (p.get("waits") is None or type(p["waits"]) is int) for p in prs["left"]))
+
+
+def owners_agreed(st):
+    """True when a person agreed that GitHub asks the owners named in CODEOWNERS for a review in this run (#982): start
+    stored when it was told so. False for a run that stores nothing of it, and for no run."""
+    return bool(st) and st.get("codeowners_agreed") is not None
 
 
 def usable(st, root):
@@ -317,6 +323,7 @@ def usable(st, root):
                     and isinstance(st["token_digest"], str) and DIGEST_RE.match(st["token_digest"])
                     and is_time(st["started_at"]) and is_time(st["updated_at"]) and isinstance(st["attempts"], list)
                     and all(attempt_ok(a) for a in st["attempts"]) and prs_ok(st.get("prs"))
+                    and (st.get("codeowners_agreed") is None or is_time(st["codeowners_agreed"]))
                     and (st["stop"] is None or isinstance(st["stop"]["reason"], str))
                     and belongs(st, root))
     except (KeyError, TypeError, AttributeError):

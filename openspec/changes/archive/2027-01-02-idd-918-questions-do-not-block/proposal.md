@@ -35,7 +35,7 @@
 
 ## Impact
 
-- Affected specs: `run-questions` (new), `idd-pr-hitl-modes`, `cloud-session-runtime`, `choice-first-decision-rendering`, `idd-all-rest`, `idd-clarify`, `idd-diagnose-clarity-gate`, `routing-vagueness-layer`, `local-ci-gate`, `meeting-issue-type`, `superpowers-integration`, `idd-existing-work-lookup`, `parallel-orchestration`, `gh-egress-call-sites`, `idd-all-chain`
+- Affected specs: `run-questions` (new), `idd-pr-hitl-modes`, `cloud-session-runtime`, `choice-first-decision-rendering`, `idd-all-rest`, `idd-clarify`, `idd-diagnose-clarity-gate`, `routing-vagueness-layer`, `local-ci-gate`, `meeting-issue-type`, `superpowers-integration`, `idd-existing-work-lookup`, `parallel-orchestration`, `gh-egress-call-sites`, `idd-all-chain`, `spec-on-every-issue`
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/run-questions.py, plugins/issue-driven-dev/scripts/lib/runquestions.py, plugins/issue-driven-dev/hooks/run-question-guard.py, plugins/issue-driven-dev/references/run-questions.md
   - Modified: plugins/issue-driven-dev/scripts/close-stage.py, plugins/issue-driven-dev/scripts/clarity-rows.py, plugins/issue-driven-dev/scripts/rest-queue.py, plugins/issue-driven-dev/scripts/publish-gate.sh, plugins/issue-driven-dev/scripts/keep-commits.sh, plugins/issue-driven-dev/scripts/gh-egress.sh, plugins/issue-driven-dev/scripts/lib/cloud-session.sh, plugins/issue-driven-dev/scripts/lib/cloudsession.py, plugins/issue-driven-dev/scripts/lib/reststate.py, plugins/issue-driven-dev/hooks/hooks.json, plugins/issue-driven-dev/skills/idd-all/SKILL.md 與它呼叫的 skill

@@ -117,7 +117,7 @@ TaskCreate(name="report_and_stop", description="Phase 4: 印 forest tree printou
 
 ### Phase 0: Pre-flight + cluster branch setup
 
-> **Unattended signal + 依賴 gate（v2.92+ #123/#211）**：chain 模式 = `(direct-commit, unattended)`，chain shell 在建 cluster branch 前先：(1) `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && mark_unattended "$CWD" "idd-all-chain"`（契約見 `references/unattended-contract.md`；Phase 4 report 後與所有 abort path `clear_unattended`）；(2) superpowers hard gate（`check-plugin-presence.sh claude-plugins-official superpowers || abort`）+ spectra warn（同 idd-all Step 0.35 — 缺席時 unattended chain 中途 abort 留孤兒的正是本 gate 防的）。
+> **Unattended signal + 依賴 gate（v2.92+ #123/#211）**：chain 模式 = `(direct-commit, unattended)`，chain shell 一開始先結束先前被中斷的 run 留下的問題清單（chain 沒有清單；清單還開著時，它呼叫的 skill 會以為自己在那個 run 裡，#918）：`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run-questions.py" end`。在建 cluster branch 前：(1) `. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && mark_unattended "$CWD" "idd-all-chain"`（契約見 `references/unattended-contract.md`；Phase 4 report 後與所有 abort path `clear_unattended`）；(2) superpowers hard gate（`check-plugin-presence.sh claude-plugins-official superpowers || abort`）+ spectra warn（同 idd-all Step 0.35 — 缺席時 unattended chain 中途 abort 留孤兒的正是本 gate 防的）。
 
 
 #### Step 0.1: Argument Parsing
@@ -1037,7 +1037,7 @@ EOF
 ## 鐵律
 
 - **永不 auto-close**:per-issue close summary 是 IDD 核心紀律,chain mode 也要 user manual `/idd-close #N #M #K`
-- **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate
+- **永不 auto-merge**:即使 chain verify all PASS,reviewer 看 cluster diff 是另一層 gate。所以 repo 把合併留給人的設定（`.claude/.idd/repo.json`，#460）在這裡不改變什麼；以後若改成會合併，合併前要照 `scripts/lib/reposettings.py` 讀它
 - **Cluster branch 嚴格命名**:N=1 用 `idd/chain-<root>-<slug>`,N>1 用 `idd/chain-multi-<hash8>-<root1-slug>` — sub `/idd-all --in-chain` Step 0.5 sanity check 認這兩個 prefix,不符 abort。標題沒有英文字母或數字時 slug 是空的,名稱停在 `<root>` 或 `<hash8>`,後面沒有 `-`(#935)
 - **Chain depth + max-issues 是 hard cap**:不可繞過;`max_depth=3` 對每 root subtree 獨立 apply,`max_issues=10` 是 global 總額;超過 cap 的 spawn 仍 file 但不 chain
 - **Verify discipline 不省略**:每個 chained issue 跑完整 6-AI ensemble verify;single-root chain 失敗 halt 全 queue,multi-root chain 失敗只 halt 該 root's subtree 並繼續其他 root(D4 Option C)

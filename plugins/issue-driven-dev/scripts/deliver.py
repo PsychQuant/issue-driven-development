@@ -52,7 +52,6 @@ import branchname  # noqa: E402
 import cloudsession  # noqa: E402
 import receipt as rc_  # noqa: E402
 import reststate  # noqa: E402
-from runquestions import SUBJECT_SITES  # noqa: E402
 from ghread import GH, GIT, Stop, first_line, gh_json, iso, now, origin_mismatch, run_cmd, session_login  # noqa: E402
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -178,14 +177,12 @@ def verify_state(a, tip):
 
 
 def questions(a):
-    """The questions of the run about this issue, in the form for a pull request; '' when there is no list."""
+    """The questions of the run about this issue, in the form for a pull request; '' when there is no list. The ones about
+    one exact text or commit are not in it (run-questions.py): their answer would change the very text a person agreed to."""
     rc, out, _ = run_cmd(["python3", "-I", os.path.join(HERE, "run-questions.py"), "report", "--issue", a.issue, "--format", "pr"])
     if rc != 0 or not out.startswith("- "):
         return ""
-    # the questions about one exact text or commit stay out: their answer would change the very text a person agreed to
-    asked = re.split(r"(?m)^(?=- q\d+ \(|To change )", out.strip("\n"))
-    asked = [q for q in asked if q and not re.match(r"- q\d+ \([^)]*, (?:%s)\):" % "|".join(SUBJECT_SITES), q)]
-    return "".join(asked).strip("\n") if len(asked) > 1 else ""
+    return out.strip("\n")
 
 
 def not_in(body, asked):

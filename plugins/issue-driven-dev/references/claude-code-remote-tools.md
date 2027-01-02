@@ -20,8 +20,9 @@ Source `scripts/lib/cloud-session.sh`; Python code imports `scripts/lib/cloudses
 | `CLAUDE_CODE_SESSION_ATTENDED` is exactly `1` | a person is attending (`idd_cloud_interaction` prints `attended`) |
 | anything else, unset included | not cloud, or `unattended` |
 
-Unattended is the safe side: the questions of an attended run never time out, so a session nobody watches would wait
-forever. Never infer a cloud session from a GitHub error.
+Whether a person attends does not decide whether a run asks or waits: every run prints its questions and waits once
+(#918). It is a condition of letting something out that cannot be taken back, and there unattended is the safe side: no
+approval counts. Never infer a cloud session from a GitHub error.
 
 ## GitHub access in a cloud session
 
@@ -113,7 +114,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
   exact text it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17: `security`
-  posts nothing; `show-first` posts nothing unattended, and attended only with `--shown <sha256 of the body>`).
+  posts nothing; `show-first`, which counts for the whole session or for one issue, posts nothing unattended, and attended only with `--shown <sha256 of the body>`).
   `scripts/publish-gate.sh` is the only way commits leave: the hold, origin (GitHub or the session's proxy, never a
   local path), the confirmed default branch, every commit from the merge-base, the pull request text; it pushes the
   frozen commit as `SHA:refs/heads/B`, and only its exit 0 is a push.
@@ -135,7 +136,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 | 4 | type guard; `idd-verify`; `close-stage.py gate`, `next` | `GET issues/N/comments`; mapping above; `GET user`, `GET issues/N/comments` (whether the report is hidden is its `minimized` field); none |
 | 4.5 | repository facts; `idd-ci-gate.sh`; the record | `GET repos/R`; none; `gh-egress.sh comment` |
 | any stop before 5 pushes | `deliver.py stop` → `keep-commits.sh` → `publish-gate.sh`; the draft | `GET repos/R`, `GET user`; `git ls-remote` and `git fetch` of the default branch, `git push SHA:refs/heads/B`; `GET issues/N`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
-| 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git only; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
+| 5 | type guard, default branch; `rest-review`, `gate`, `next`, `pr-check`; `publish-gate.sh` (the push, #778); the pull request | `GET issues/N/comments`, `GET repos/R`; git; as in 4, `pr-check` uses git, and `GET user` when the default branch has a CODEOWNERS file; `GET user`, `GET pulls?head=`, `POST pulls` or `PATCH pulls/P` |
 | 5c | not entered; `run`, `confirm-close`, `delete-branch` refuse | none |
 | 6 | deferred records | `GET issues/N`, `GET issues/N/comments` |
 
@@ -213,7 +214,6 @@ claude plugin marketplace add anthropics/claude-plugins-official
 claude plugin marketplace add PsychQuant/parallel-ai-agents
 claude plugin marketplace add PsychQuant/codex-pro
 claude plugin install issue-driven-dev@issue-driven-development
-claude plugin install ralph-loop@claude-plugins-official
 python3 -m pip install markdown-it-py==4.0.0 linkify-it-py==2.0.3 uc-micro-py==2.0.0 mdurl==0.1.2
 ```
 

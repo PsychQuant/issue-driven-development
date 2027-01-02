@@ -116,7 +116,7 @@ idd-issue → idd-all #N
 ```
 
 - **Use case**:trusted automation context;user 接受 internal diagnose 走 Layer V `proceed anyway` default
-- **Mode**:Hybrid degraded(unattended diagnose / attended Plan gate)
+- **Mode**:不停下來等人(診斷的釐清問題與 Plan 的核准都印出來問，整個 run 等一次 2 分鐘；沒人回答就照預設往下，#918)
 - **觸發點數**:2
 - **Assumptions**:user 信任 AI 對 issue 的 internal diagnose 不會 misalign
 - **Risks**:**中-高** — deliberation moment 被 swallow;若 issue body 模糊,AI auto-proceed 可能 mis-route
@@ -392,7 +392,7 @@ idd-edit comment:NNN --append --body "..."
 
 #### P-config-maintain — config 生命週期（v2.31+）
 
-`idd-config show / init / validate / which` → `.claude/.idd/local.json` 檢視、初始化、predicate 驗證、cwd 落點 dry-run。非 lifecycle、無 issue 綁定。
+`idd-config show / init / validate / which` → `.claude/.idd/local.json` 檢視、初始化、predicate 驗證、cwd 落點 dry-run；`idd-config repo` → 看或改整個 repo 共用的 `.claude/.idd/repo.json`（#460）。非 lifecycle、無 issue 綁定。
 
 - **Use case**：首次設定、monorepo 路由除錯、「這個 cwd 會開到哪個 repo」
 - **Risk**：low — init/validate 只動 config 檔

@@ -476,7 +476,7 @@ tests:
 
 At Step 0.65 (after the mode is resolved, once per run; in rest mode once for the whole run) the answer is a notice and SHALL NOT stop the run: with no command on a local machine the run SHALL print the question for the command at once, without waiting, and SHALL say that code work will stop before Phase 3 without one; with a gate error it SHALL tell the user at once. `idd-all` calls the script with `--interaction unattended` on both paths (#918); a caller that holds a person's answer open may still pass `attended`.
 
-At Phase 2.9 (code work only, after the diagnosis has routed the issue to Phase 3a or 3b and before anything is implemented; an issue of type meeting does not pass it) the rows are a closed list, the ones Phase 4.5 applies to the same exit codes:
+At Phase 2.9 (code work only, after the diagnosis has routed the issue to Phase 3a, 3p (`/idd-plan`, which goes on to the implementation by itself) or 3b and before anything is implemented; an issue of type meeting does not pass it) the rows are a closed list, the ones Phase 4.5 applies to the same exit codes:
 
 | Gate status | Session | Interaction | `ci-preflight.sh --stage implement` exits | idd-all |
 | ----------- | ------- | ----------- | ----------------------------------------- | ------- |
