@@ -650,6 +650,7 @@ echo "A10. round 12 (verify #351 round 10)"
 # a run idle for days is not swept by its own prepare (the sweep keeps the live run)
 mkrec comment-250.json kiki830621 MEMBER "$SECTION_BODY"
 mkrec comment-251.json kiki830621 MEMBER "$SECTION_BODY"
+# spectra-scenario: in-place-correction / A run idle for a day
 start a10a comment:250 comment:251 --correct --section "## Notes" --body-file "$WORK/fix.md"
 h a10ap prepare --run "$RUN" --target comment:250
 h a10ad discard --run "$RUN" --target comment:250

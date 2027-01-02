@@ -132,6 +132,7 @@ class MentionMarkdownTests(unittest.TestCase):
         self.check('http://localhost/@octocat', 11)
         self.check('https://@octocat', 11)
 
+    # spectra-scenario: mention-markdown-safety / Mention follows less-than after a URL
     def test_less_than_terminates_url_exemption(self):
         for body in ['https://example.org/<@octocat',
                      'https://example.org/<&#64;octocat']:
@@ -140,6 +141,7 @@ class MentionMarkdownTests(unittest.TestCase):
         self.check('https://example.org/@octocat', 0)
         self.check('<https://example.org/@octocat>', 0)
 
+    # spectra-scenario: mention-markdown-safety / NUL would change Markdown syntax in shell substitution
     def test_nul_body_files_are_refused_before_shell_capture(self):
         bodyfile = self.work / 'nul.md'
         bodyfile.write_bytes(b'`\x00` @octocat ``')
@@ -152,6 +154,7 @@ class MentionMarkdownTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 12, result.stderr)
                 self.assertNotIn('ignored null byte', result.stderr)
 
+    # spectra-scenario: mention-markdown-safety / Multiple body flags contain separate code delimiters
     def test_each_body_input_has_an_independent_markdown_boundary(self):
         bodyfile = self.work / 'second.md'
         bodyfile.write_text('@octocat')
@@ -168,6 +171,7 @@ class MentionMarkdownTests(unittest.TestCase):
                     env=self.env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 11, result.stderr)
 
+    # spectra-scenario: mention-markdown-safety / Non-link URL-shaped text
     def test_url_prefix_and_domain_require_parser_confirmed_ranges(self):
         for body in [
             'xhttps://example.org/@octocat', '[https://example.org/@octocat',
@@ -231,6 +235,7 @@ class MentionMarkdownTests(unittest.TestCase):
         env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
+    # spectra-scenario: mention-markdown-safety / Only the account name is encoded
     def test_entity_derived_login_characters_are_refused_even_when_attested(self):
         login = 'alice'
         for index, char in enumerate(login):
@@ -295,6 +300,7 @@ class MentionMarkdownTests(unittest.TestCase):
         env = self.injected()
         self.check('@&#97;lice', 12, env=env)
 
+    # spectra-scenario: mention-markdown-safety / False fence close
     def test_check_and_issue_dispatch_share_the_same_refusal(self):
         env, marker = self.with_fake_gh(self.env)
         for verb in ['check', 'comment']:
@@ -306,6 +312,7 @@ class MentionMarkdownTests(unittest.TestCase):
         self.check('`@octocat`', 0, env=env, verb='comment')
         self.assertEqual(marker.read_text(), 'done')
 
+    # spectra-scenario: mention-markdown-safety / Table divides apparent inline code
     def test_gfm_table_cells_cannot_share_a_code_delimiter(self):
         self.check('a | b\n--- | ---\n`foo | @octocat`', 11)
         self.check('a | b\n--- | ---\n`foo | &#64;octocat`', 11,
@@ -334,6 +341,7 @@ class MentionMarkdownTests(unittest.TestCase):
         env = self.injected()
         self.check('ordinary prose', 12, env=env)
 
+    # spectra-scenario: mention-markdown-safety / Parser is missing
     def test_parser_import_failure_refuses_even_clean_body(self):
         (self.work / 'markdown_it.py').write_text('raise ImportError("fixture unavailable")\n')
         env, marker = self.with_fake_gh(self.injected())

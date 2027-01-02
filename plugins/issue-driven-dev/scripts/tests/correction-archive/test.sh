@@ -105,6 +105,7 @@ refute "no archive dir is created outside git" test -e "$NOGIT/.claude"
 echo "C. unreadable at rest"
 
 assert_eq "archive file mode is 0000" "0o0" "$(mode_of "$ARCH/$ID1.md")"
+# spectra-scenario: correction-archive / Recursive grep does not surface archived content
 if [ "$(id -u)" = "0" ]; then
   pass "recursive grep check skipped: running as root, mode bits do not apply"
 else
@@ -130,6 +131,7 @@ export STUB_DIR="$WORK"
 PATH="$WORK/bin:$PATH"; export PATH
 
 rm -f "$WORK/gh_args"
+# spectra-scenario: correction-archive / Path traversal refused
 run_in "$REPO" d1 restore ../../etc/passwd --repo o/r
 assert_exit "path-traversal backup id → exit 2" 2 "$RC"
 refute "gh is not called for an invalid id" test -e "$WORK/gh_args"
@@ -140,6 +142,7 @@ assert_exit "malformed repo → exit 2" 2 "$RC"
 run_in "$REPO" d3 restore comment-999-20261009T100000Z --repo o/r
 assert_exit "unknown backup id → exit 5" 5 "$RC"
 
+# spectra-scenario: correction-archive / Successful restore output
 run_in "$REPO" d4 restore "$ID1" --repo o/r
 assert_exit "restore succeeds" 0 "$RC"
 require "gh received the archived bytes on stdin" cmp -s "$WORK/old.md" "$WORK/gh_stdin"
@@ -180,10 +183,13 @@ expect_allow() {
   refute_output_grep "$1: allowed" "deny" "$WORK/hook-$1.out"
 }
 
+# spectra-scenario: correction-archive / Read denied
 expect_deny read      '{"tool_name":"Read","tool_input":{"file_path":"/x/.claude/.idd/archive/edits/a.md"}}'
+# spectra-scenario: correction-archive / Case and dot-segment variants denied
 expect_deny read-var  '{"tool_name":"Read","tool_input":{"file_path":".Claude/./.IDD/Archive/edits/x.md"}}'
 expect_deny grep-path '{"tool_name":"Grep","tool_input":{"pattern":"x","path":".claude/.idd/archive"}}'
 expect_deny grep-glob '{"tool_name":"Grep","tool_input":{"pattern":"x","path":".claude/.idd","glob":"archive/**"}}'
+# spectra-scenario: correction-archive / Glob pattern into the archive denied
 expect_deny glob-pat  '{"tool_name":"Glob","tool_input":{"pattern":".claude/.idd/archive/**/*.md"}}'
 expect_deny glob-join '{"tool_name":"Glob","tool_input":{"pattern":"archive/**","path":".claude/.idd"}}'
 expect_deny edit      '{"tool_name":"Edit","tool_input":{"file_path":"/r/.claude/.idd/archive/edits/a.md","old_string":"a","new_string":"b"}}'
@@ -473,6 +479,7 @@ F1ID="$(cat "$WORK/f1.out")"
 assert_file_exists "sidecar records the repo" "$ARCH/$F1ID.repo"
 assert_eq "sidecar content" "o/r" "$(cat "$ARCH/$F1ID.repo")"
 rm -f "$WORK/gh_args"
+# spectra-scenario: correction-archive / Wrong repository
 run_in "$REPO" f1b restore "$F1ID" --repo c/d
 assert_exit "restore to a different repo → exit 2" 2 "$RC"
 refute "gh not called on repo mismatch" test -e "$WORK/gh_args"
@@ -514,12 +521,15 @@ assert_exit "collision name that is not ignored → exit 7" 7 "$RC"
 refute "no -2 file written" test -e "$CI/.claude/.idd/archive/edits/comment-5-20261009T100000Z-2.md"
 
 # F5. hook: path-segment matching, dot-dot, prefix, unlock flag (round 18: every word is scanned, messages included)
+# spectra-scenario: correction-archive / Commit message that mentions the path
 expect_deny  commit   '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"keep .claude/.idd/archive/ out of git\""}}'
 assert_output_grep "the denial says to pass the text from a file" "with -F or --body-file" "$WORK/hook-commit.out"
 expect_deny  ghbody   '{"tool_name":"Bash","tool_input":{"command":"gh issue comment 351 --body \"archive lives in .claude/.idd/archive/edits\""}}'
+# spectra-scenario: correction-archive / Dot-dot variant
 expect_deny  dotdot   '{"tool_name":"Bash","tool_input":{"command":"cat .claude/x/../.idd/archive/edits/a.md"}}'
 expect_deny  dblslash '{"tool_name":"Bash","tool_input":{"command":"cat .claude//.idd/archive/edits/a.md"}}'
 expect_allow prefix   '{"tool_name":"Read","tool_input":{"file_path":"/r/.claude/.idd/archive-notes.md"}}'
+# spectra-scenario: correction-archive / Read through sh -c
 expect_deny  shc      '{"tool_name":"Bash","tool_input":{"command":"sh -c \"cat .claude/.idd/archive/edits/a.md\""}}'
 expect_deny  pyc      '{"tool_name":"Bash","tool_input":{"command":"python3 -c \"print(open(\u0027.claude/.idd/archive/edits/a.md\u0027).read())\""}}'
 expect_deny  quoted   '{"tool_name":"Bash","tool_input":{"command":"cat \".claude/.idd/archive/edits/a b.md\""}}'
@@ -568,6 +578,7 @@ mkdir -p "$OR/.claude/.idd/archive/edits"
 printf 'someone/else' >"$OR/.claude/.idd/archive/edits/comment-11-20261009T100000Z.repo"
 printf 'victim' >"$WORK/victim.txt"
 ln -s "$WORK/victim.txt" "$OR/.claude/.idd/archive/edits/comment-12-20261009T100000Z.repo"
+# spectra-scenario: correction-archive / Orphan sidecar
 run_in "$OR" h1a archive comment 11 --from-file "$WORK/old.md" --repo o/r
 assert_eq "an orphan sidecar pushes the id to -2" "comment-11-20261009T100000Z-2" "$(cat "$WORK/h1a.out")"
 assert_file_exists "... and the entry is written under that name" "$OR/.claude/.idd/archive/edits/comment-11-20261009T100000Z-2.md"

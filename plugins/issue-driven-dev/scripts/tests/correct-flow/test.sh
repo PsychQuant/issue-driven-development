@@ -78,6 +78,7 @@ body_of comment-100.json >"$WORK/e1.body"
 assert_output_grep "the comment holds the corrected text" "right text" "$WORK/e1.body"
 refute_output_grep "the wrong text is gone from the comment" "wrong text" "$WORK/e1.body"
 assert_output_grep "the marker names the backup id" "backup-id=\"$E1ID\"" "$WORK/e1.body"
+# spectra-scenario: in-place-correction / Marker contains no path
 E1M="$(grep -F '<!-- idd:edit ' "$WORK/e1.body")"
 assert_grep_re "... in the documented form" 'backup-id="(comment|issue)-[0-9]+(-body)?-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?"' "$E1M"
 refute_grep "... and holds no path" "/" "$E1M"
@@ -162,6 +163,7 @@ assert_eq "result is unverified" "unverified" "$(val RESULT "$WORK/e6a.out")"
 
 # ── E7. target cannot be read ──────────────────────────────────────────────
 echo "E7. fetch failure"
+# spectra-scenario: in-place-correction / Both fetches fail
 E7_BEFORE="$(writes)"
 helper e7 correct-prepare --target comment:999 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn
 assert_exit "prepare refuses" 4 "$RC"
@@ -270,6 +272,7 @@ assert_exit "apply refuses a state that no longer matches what was prepared" 4 "
 assert_eq "the other comment is untouched" "$SECTION_BODY" "$(body_of comment-204.json)"
 
 # R6.5 archive preconditions are checked before the preview
+# spectra-scenario: correction-archive / Not a git work tree
 NG="$WORK/not-git"; mkdir -p "$NG"
 mkrec comment-205.json kiki830621 MEMBER "$SECTION_BODY"
 (cd "$NG" && python3 "$HELPER" correct-prepare --target comment:205 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn) >"$WORK/r5.out" 2>"$WORK/r5.err"
@@ -368,6 +371,7 @@ assert_eq "nothing is archived" "$ARCH_N" "$(ls "$ARCH" 2>/dev/null | wc -l | tr
 
 # R8.5 a write that lands before gh reports an error is unverified, not failed
 mkrec comment-405.json kiki830621 MEMBER "$SECTION_BODY"
+# spectra-scenario: in-place-correction / The write lands before gh reports an error
 helper r85p correct-prepare --target comment:405 --repo o/r --section "## Notes" --body-file "$WORK/fix.md" --scrub-attested warn
 : >"$FAKE_GH_STORE/fail-after-patch"
 helper r85a correct-apply --work "$(val WORK "$WORK/r85p.out")" --state "$(val STATE "$WORK/r85p.out")"
