@@ -51,6 +51,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot be read means no merge, with the reason. `/idd-all rest` takes no open pull request over in such a repository and
   leaves each issue at verified. `/idd-config repo` shows the setting and writes it; the first `git add` needs `-f` where
   git ignores `.claude/`. `--review` stays the switch for one run.
+- **The reads that `/idd-all` without an issue number needs in a Claude Code cloud session (#995, first of two parts).**
+  It is still refused there. The code can now read the open issues over REST, with a cache, so that a list after the first
+  asks only about the issues that changed. REST does not say who edited a body last: an issue that was changed is run only
+  when its newest Diagnosis vouches for this very text (#350); the others are not run, and the list says that it cannot be
+  told. A clone without a CI command counts as one whose remote CI decides. Locally nothing changes. Change
+  `idd-995-rest-reads`.
+- **`/idd-all` without an issue number leaves an issue alone while an issue it depends on is open (#1000).** It reads
+  GitHub's own dependencies and the line `> Blocked by #M` that `/idd-issue --blocked-by` writes, and the list and the
+  report name what each issue waits for, also when two wait for each other. When the prerequisite is closed, the same run
+  goes on with the issue, or with its open pull request; one that was closed as not planned no longer holds it back, and
+  the report says so. One that was closed as a duplicate still does, until the dependency points at the other issue. The
+  line may carry a reason (`> Blocked by #M — reason`). When the
+  dependencies cannot be read, or the line names no issue that can be told, the issue is not run and the report says that.
+  They are read again before the implementation, and before an open pull request of an issue is taken over. One more
+  request for each 100 open issues, and one or more for an issue that has dependencies. Change
+  `idd-1000-rest-dependencies`.
 - **`/idd-all #N` on an issue that is half done goes on from its diagnosis and does not make it again (#350).** It keeps
   the newest Diagnosis when an author who counts wrote it, `idd-diagnose` finished it, and since then the issue body has
   not changed, its type is still the one the labels and the body give, and the issue was neither closed with a summary nor
@@ -245,6 +261,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **In a cloud session `/idd-all --no-pr` stops at the start (#918).** Before, it opened a pull request all the same. An
   approval you give during a run counts only for the commit or the text you were shown, and only when it was recorded in
   the list of questions. Change `idd-918-questions-do-not-block`.
+- **A "show it to me first" in a cloud session stays until the session ends (#995).** The next `/idd-all #N` cleared every
+  such hold at its start, also one the person had asked for or the environment requires. Those two now count for the whole
+  session, and the run prints the reason; the other five count for the issue they were found in, also when it is run
+  again, and are cleared when another issue begins. A security finding stops the whole session as before. Change `idd-995-rest-reads`.
 - **A probe of the cross-model seat says when its call could not be ended (#885).** When the time of the probe was up and
   the system refused the signal, `codex-call` went on until its own limit, and the line was that of any other timeout. The
   line of `verify-round.py probe` and `close-stage.py init` now also says `the call (pid N) could not be ended`. The answer

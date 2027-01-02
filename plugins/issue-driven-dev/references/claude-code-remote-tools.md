@@ -114,7 +114,7 @@ changes, so one more GET; `edit` refuses a pull request. A login GitHub does not
 - **What it checks before it posts or pushes (#778).** The rules are in `skills/idd-all/SKILL.md`, section
   〈雲端 session：先看清單〉; the decisions are made where text and commits leave the container. `gh-egress.sh` scans the
   exact text it sends (exit 16) and reads the session's hold (`$HOME/.claude/.idd/cloud-hold`, exit 17: `security`
-  posts nothing; `show-first` posts nothing unattended, and attended only with `--shown <sha256 of the body>`).
+  posts nothing; `show-first`, which counts for the whole session or for one issue, posts nothing unattended, and attended only with `--shown <sha256 of the body>`).
   `scripts/publish-gate.sh` is the only way commits leave: the hold, origin (GitHub or the session's proxy, never a
   local path), the confirmed default branch, every commit from the merge-base, the pull request text; it pushes the
   frozen commit as `SHA:refs/heads/B`, and only its exit 0 is a push.

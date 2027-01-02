@@ -811,6 +811,17 @@ new start1; startcase unattended; assert_exit "issue and comments by members, pu
 outside NONE; startcase unattended; assert_exit "a comment by an outsider, unattended: stops" 1 "$RC"; assert_grep "… naming the login" "a-bot" "$OUT"
 startcase attended; assert_exit "… attended: goes on" 0 "$RC"; assert_grep "… saying that every text is shown first" "show-first" "$OUT"
 startcase unattended ""; assert_eq "… locally: nothing, as before" "0 " "$RC $OUT"
+assert_eq "… the hold is the one of this issue" "scope=issue" "$(sed -n 2p "$IDD_CLOUD_HOLD")"
+assert_eq "… and names it" "issue=7" "$(sed -n 3p "$IDD_CLOUD_HOLD")"
+new start5; printf 'kind=show-first\nscope=issue\nissue=7\nreason=item 5: .github/\n' > "$IDD_CLOUD_HOLD"
+startcase unattended; assert_eq "the same issue again: its own hold stays" "0 issue=7" "$RC $(sed -n 3p "$IDD_CLOUD_HOLD" 2> /dev/null)"
+assert_grep "… and the run says so" "item 5: .github/" "$OUT"
+printf 'kind=show-first\nscope=issue\nissue=5\nreason=item 5: .github/\n' > "$IDD_CLOUD_HOLD"
+startcase unattended; assert_eq "another issue: the hold of an earlier one is gone" "0 gone" "$RC $([ -e "$IDD_CLOUD_HOLD" ] && echo there || echo gone)"
+printf 'kind=show-first\nscope=run\nreason=item 1: the person said so\n' > "$IDD_CLOUD_HOLD"; startcase unattended
+assert_eq "a hold for the whole run stays at the start of an issue" "0 scope=run" "$RC $(sed -n 2p "$IDD_CLOUD_HOLD" 2> /dev/null)"
+assert_grep "… and the run says so" "item 1: the person said so" "$OUT"
+outside NONE; startcase attended; assert_eq "… also when the issue has a reason of its own" "scope=run" "$(sed -n 2p "$IDD_CLOUD_HOLD")"; rm -f "$IDD_CLOUD_HOLD"
 new start2; echo repos/o/r/issues/7/comments > "$CLOUD_GH/fail"; startcase unattended; rm "$CLOUD_GH/fail"
 assert_exit "authors that cannot be read count as outside" 1 "$RC"
 new start3; python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["repo"]["permissions"]["push"]=False; json.dump(d, open(p,"w"))' "$CLOUD_GH/state.json"
@@ -871,6 +882,22 @@ idd_cloud_hold_set security "a finding"; idd_cloud_hold_set show-first "later"; 
 idd_cloud_hold_clear 2> /dev/null; assert_eq "… nor cleared without the person" security "$(idd_cloud_hold_kind)"
 idd_cloud_hold_clear security; assert_eq "… cleared when the person says so" none "$(idd_cloud_hold_kind)"
 echo nonsense > "$IDD_CLOUD_HOLD"; assert_eq "a file that cannot be read is security" security "$(idd_cloud_hold_kind)"; rm -f "$IDD_CLOUD_HOLD"
+# spec-example: cloud-session-runtime / how long a hold counts
+held() { printf '%s %s' "$(idd_cloud_hold_kind)" "$(idd_cloud_hold_scope)"; }
+assert_eq "no hold: no scope" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3: an outsider" issue 7; assert_eq "a show-first hold for the issue" "show-first issue" "$(held)"
+idd_cloud_hold_set show-first "item 1: the person said so"; assert_eq "one for the whole run replaces it (the scope when none is named)" "show-first run item 1: the person said so" "$(held) $(idd_cloud_hold_reason)"
+idd_cloud_hold_set show-first "item 5: .github/" issue 7; assert_eq "… and is not narrowed to an issue, nor its reason replaced" "show-first run item 1: the person said so" "$(held) $(idd_cloud_hold_reason)"
+idd_cloud_hold_clear issue 8; assert_eq "the next issue does not clear it" "0 show-first run" "$? $(held)"
+idd_cloud_hold_clear; assert_eq "… the person does" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3" issue 7; idd_cloud_hold_clear issue 7; assert_eq "the same issue again does not clear its own" "show-first issue" "$(held)"
+idd_cloud_hold_clear issue; assert_eq "… nor does a call that names no issue" "show-first issue" "$(held)"
+idd_cloud_hold_clear issue 8; assert_eq "another issue does" "none none" "$(held)"
+idd_cloud_hold_set show-first "item 3" issue; idd_cloud_hold_clear issue 8; assert_eq "a hold that names no issue stays" "0 show-first issue" "$? $(held)"; idd_cloud_hold_clear
+idd_cloud_hold_set security "a finding" issue 7; idd_cloud_hold_clear issue 8; assert_eq "a security hold is always for the whole run" "0 security run" "$? $(held)"; rm -f "$IDD_CLOUD_HOLD"
+printf 'kind=show-first\nreason=from before the scope\n' > "$IDD_CLOUD_HOLD"; assert_eq "a file without a scope: the whole run" "show-first run" "$(held)"
+idd_cloud_hold_clear issue 8; assert_eq "… so it stays" "show-first run" "$(held)"; rm -f "$IDD_CLOUD_HOLD"
+idd_cloud_hold_set show-first x issu 2> /dev/null; assert_eq "a scope that is none is refused, and nothing is written" "64 none none" "$? $(held)"
 
 # spec-example: cloud-session-runtime / what the publish gate lets out
 PG="$PLUGIN/scripts/publish-gate.sh"
