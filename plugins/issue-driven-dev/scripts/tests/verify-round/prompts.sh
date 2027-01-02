@@ -35,11 +35,15 @@ import sys; sys.path.insert(0, sys.argv[1]); import reviewrules as r; print(r.TA
 PY
 }
 # spec-example: idd-verify / where the review rules are
+# spectra-scenario: idd-verify / default invocation is unchanged / the lenses of the default profile
+# (the skill's command above, which wrote the prompts of the four lenses, was given no profile)
 for r in $LENS4 devils-advocate; do
-  P="$D/prompt_$r.md"; T="$(cat "$P")"
+  P="$D/prompt_$r.md"; T="$(cat "$P")"; TASK="$(task_of "$r")"
   assert_grep "$r: the first line says how long the file is" "It has $(wc -l < "$P" | tr -d ' ') lines: read to the last one" "$(head -1 "$P")"
-  assert_grep "$r: its own task" "$(task_of "$r")" "$T"
-  assert_eq "$r: … and no task of another seat" 1 "$(grep -c '^你的任務：' "$P")"
+  assert_true "$r: its own task, the whole of it" '[ -n "$TASK" ] && [[ "$T" == *"$TASK"* ]]'
+  for o in $LENS4 devils-advocate; do [ "$o" = "$r" ] || task_of "$o"; done > "$W/others"
+  assert_eq "$r: … and no line of the task of another seat" "" "$(awk 'NR == FNR { if ($0 != "") line[$0]; next } $0 in line' "$W/others" "$P")"
+  assert_eq "$r: … one task in all" 1 "$(grep -c '^你的任務：' "$P")"
   assert_grep "$r: its rules" "$(sed -n '2p' "$D/rules_$r.md")" "$T"
   assert_grep "$r: … the one about the earlier rounds names the section" "The section EARLIER ROUNDS below lists what earlier verify rounds" "$T"
   refute_grep "$r: … and not the file" "settled.md" "$T"

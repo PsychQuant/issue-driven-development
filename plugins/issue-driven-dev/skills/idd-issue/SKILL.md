@@ -1377,7 +1377,7 @@ fi
 
 ```bash
 # $SCRUB_LEVEL 是 Step 0.6 解析出來的值。變數不跨 Bash 呼叫：這裡是空的時候 script 當成 enforce（不上傳）。
-# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
+# $EMAIL_ATTESTED 是使用者確認過可以貼出的 email 地址與家目錄路徑（建 issue 時帶過 --email-attested 的那一份），沒有就不帶。
 # PUBLIC_POLICY=upload 只在使用者明說要上傳到這個 repo 時設（公開，或 --check 答 mode-unknown），CREATE_RELEASE=yes 只在使用者同意建立 release 時設。
 CWD='<CWD>'   # --cwd 給的路徑，沒有帶就是 session 所在的資料夾：設定 attachments_mode 從這裡讀，只存本機的檔案放這裡（#420）
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" dir="$CWD" || exit 1

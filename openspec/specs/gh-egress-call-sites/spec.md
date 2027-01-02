@@ -273,7 +273,7 @@ Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` an
 
 #### Scenario: A pull request body holds a home path
 
-- **WHEN** `gh-egress.sh pr-create` runs in a local session with an attestation and a body that holds `/Users/alice/x.sh`
+- **WHEN** `gh-egress.sh pr-create` runs in a local session with an attestation and a body that holds `/Users/<name>/x.sh` with an account name in place of `<name>`
 - **THEN** it exits 10 and no request reaches GitHub
 
 #### Scenario: The person was shown the title and the body in a cloud session
@@ -287,20 +287,20 @@ Limits — the complete list: (1) `close-stage.py` still calls `gh pr create` an
 | --- | --- |
 | `pr-create --repo o/r --title "A title (#5)" --base main --head idd/5-x --body "Refs #5, a clean body"` | exit 0; one `POST repos/o/r/pulls` with `{"title","body","head","base"}`; stdout is one URL line |
 | the same without `--scrub-attested` | exit 13; nothing written |
-| the same with a home path in the body, or in the title | exit 10 |
+| the same with a macOS home path in the body, or in the title | exit 10 |
 | the same with `@victim` in the body | exit 11 |
 | the same with a body of white space | exit 15 |
 | the same with an email address, at `enforce` | exit 10 |
 | the same without `--base`, `--head`, `--title` or a body; with a positional; with `--label bug`; with `--draft`; with two bodies | exit 14 |
-| `pr-create --repo o/r --title T --base -b --body-file=<a file with a home path>` (also `-B`, `--head`, `-H`) | exit 10: the file is still scanned |
+| `pr-create --repo o/r --title T --base -b --body-file=<a file with a macOS home path>` (also `-B`, `--head`, `-H`) | exit 10: the file is still scanned |
 | `comment 5 --repo o/r --base main --body "a comment"` | exit 14 |
 | `pr-edit 7 --repo o/r --body "a refreshed body, long enough"` | exit 0; one read of `repos/o/r/pulls/7`, then one `PATCH` with `{"body"}` |
 | `pr-edit https://github.com/o/r/pull/7 --title "T2 (#5)"` | exit 0; `PATCH` with `{"title"}`, the host named |
 | `pr-edit 7 --repo o/r --body "x"`, `--body ""` | exit 15 |
 | `pr-edit 7 --repo o/r` with nothing to change; without a pull request; with `--base main` | exit 14 |
 | `pr-edit 7 …` when the pull request cannot be read | the exit code of `gh` (1); nothing written |
-| `check --title "A title" --body "a clean body"` | exit 0; with a home path in the title, exit 10 |
-| cloud session, a title that holds `/tmp/x` | exit 16 |
+| `check --title "A title" --body "a clean body"` | exit 0; with a macOS home path in the title, exit 10 |
+| cloud session, a title that holds a path below `/tmp` | exit 16 |
 | cloud session, show-first hold, attended: `pr-create` without `--shown` | exit 17 |
 | the same with `--shown` naming the title and the body | exit 0 |
 | the same hold: `pr-edit` with that title and body and that `--shown` | exit 0 |

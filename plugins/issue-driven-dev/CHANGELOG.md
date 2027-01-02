@@ -330,6 +330,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table, the order of its rows, the exit codes, the limit of each suite, `IDD_SUITE_SHARD` and `IDD_TEST_BIN` are as they were; a line
   under the table says how long the whole run took. A signal that ends the run now ends the suites that run too, with
   the programs they started, and so does the limit of a suite on a machine without a `timeout` command.
+- **More of the older requirements name the test that checks them (#487).** Since #480 every new or changed requirement
+  needs a test that carries its marker, or a line that says why none can be written; the older ones were left as they
+  were. This is the first batch of those: the tests of `correction-archive`, `mention-markdown-safety` and
+  `in-place-correction` (one of its requirements is left for later) now carry the marker that `spec-change.py links`
+  reads, and for nineteen Scenarios the test was first extended, so that it checks all the Scenario says. `links` against
+  the empty tree lists 112 items, 132 before. The requirement about the verify profiles no longer calls the `code`
+  profile the same byte for byte; it names what defines its four lenses, their tasks, its input and its freshness gate,
+  and says that the spec context is given in addition. The grep helpers of the suites (`assert_grep`,
+  `assert_output_grep` and the other four) now fail on a needle of several lines: `grep` is content with any one of
+  them, so the check that the regression reviewer gets its own task passed with another reviewer's task in its place.
+  No behaviour of a skill changes. Changes `idd-487-code-profile-wording` and `idd-487-fix1`.
 - **The merge-completeness specification names the false listing of a commit that sets a line back which main also edited
   (#920).** When the branch changes a line and sets it back to its merge-base value, and main gave that line a third value
   before the squash, `/idd-close` Step 1.55 lists the commit although everything landed. That was already known deviation
@@ -538,6 +549,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason then says that 327 was not counted. `idd-update` keeps the line when it rebuilds the block. When the issue's
   author cannot write to the repository the pull request is shown, in the reason too, and decides nothing, since anyone
   can open an issue. `idd-close` is unchanged. Change `idd-871-pr-in-current-status`.
+- **The last check before a post also knows the home directories of Linux and Windows (#953).** In a local session only
+  the macOS form `/Users/<name>` was found; `/home/<name>` and `C:\Users\<name>` went out. In a repository the user
+  cannot write to (level `enforce`) they are now refused with exit 10; at `warn` and `light` the text is sent and one
+  warning names them, as for an email address. The Windows form is found with slashes in place of backslashes too;
+  `C:/Users/<name>` holds the macOS form, which is refused at every level as before and which no flag releases.
+  Accounts of CI services, container images and the system, such as `runner` or `vscode` (a closed list in
+  `rules/privacy-scrubbing.md`), do not count, nor does a `/home` directly after the host of a web address or below a
+  folder of the project; a web route written alone, one in a query, or a `/home` below a folder whose name ends outside
+  ASCII, such as a Chinese one, does. A path the user confirmed goes out with `--email-attested`. A cloud session keeps
+  its own check. Changes `idd-953-home-paths`, `idd-953-fix1` and `idd-953-fix2`.
 - **A verify report is not corrected in place any more (#538).** `/idd-comment --type errata` on a report the run had
   posted itself edited it, and the verify gate reads only a report nobody edited: one corrected sentence turned a clean
   report into `unparseable` and cost a whole round of verify. `/idd-edit --correct` now refuses a comment that opens with
@@ -601,6 +622,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed and the chain pushes nothing and opens no pull request; the report says how to go on. An issue counts as verified
   in a chain only when the gate says so for the commit at `HEAD`, not by the Phase field alone. Changes
   `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
+- **On Windows the spec preflight's message about a missing Spectra command no longer points to an issue (#745).** It said
+  that IDD does not install Spectra there "yet (#745)". The tool that was to come to Windows had been taken out before any
+  release had it (#742), and in another repository `#745` is another issue. The message now says that IDD does not install
+  Spectra on Windows and gives the npm command, as before. None of the preflight's messages about a missing Spectra
+  command names an issue, and neither does the warning that `/idd-all` prints before it in Step 0.35. Changes
+  `idd-745-windows-message` and `idd-745-fix3`.
 - **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.

@@ -21,7 +21,7 @@ past that line the content is public, the notification is sent, the archive is
 permanent, and none of it can be recalled. On a third-party clone (#192) or any
 public repo, a drafted body easily carries:
 
-- an absolute local home path (`/Users/<name>/...`)
+- an absolute local home path (`/Users/<name>/...`, `/home/<name>/...`, `C:\Users\<name>\...`)
 - a `~/.claude.json` project basename (leaks your local folder structure)
 - a collaborator's real name (not public / not their consented context)
 - unpublished research or internal context
@@ -131,16 +131,29 @@ things and **only** these:
    semantically-private identifier that is not one of these mechanical items
    (e.g. an unpublished project codename) is deliberately **not** caught by the
    wrapper — that breadth is the LLM self-review's job.
-3. **An email address or a `Message-ID:` header (#355), in a local session.**
+3. **An email address or a `Message-ID:` header (#355), or a home path of Linux
+   or Windows (#953), in a local session.**
    Shape matching, with a closed list of addresses that name nobody
    (`…@users.noreply.github.com`, `noreply@github.com`, the reserved
-   documentation domains, `git@host:` with the path right after the colon, an scp-style remote). This item
+   documentation domains, `git@host:` with the path right after the colon, an scp-style remote). The home
+   paths are `/home/<name>` and `C:\Users\<name>`, the second one with slashes
+   too; written `C:/Users/<name>` it holds the macOS form, which item 2 refuses at
+   every level and no flag releases. A `/home` directly after the host of a web address, or below a folder or
+   a variable, does not count; a web route written alone and one in a query do, and
+   so does a `/home` below a folder whose name ends outside ASCII, such as a Chinese one.
+   Accounts of a CI service, a container image or the system do not count, a
+   closed list, not extended by likeness: `user`, `runner`, `vsts`, `circleci`,
+   `gitlab-runner`, `vscode`, `codespace`, `gitpod`, `node`, `jovyan`,
+   `linuxbrew`, `public`, `default`, `runneradmin`, `vssadministrator`,
+   `containeradministrator`, `containeruser`. This item
    is **level-dependent**: at ENFORCE it refuses (exit 10); at WARN and LIGHT
    the text is sent and the wrapper prints one warning. After the user confirmed
-   at ENFORCE that an address may be posted (block-with-diff above), pass it
-   as `--email-attested <a,b>`. A cloud session keeps its own privacy line
-   (exit 16) and this item does not run there. It does not find every
-   identifier (no UUIDs, no names): the self-review still comes first.
+   at ENFORCE that an address or a path may be posted (block-with-diff above), pass
+   it as `--email-attested <a,b>`, a path as the message names it, up to the
+   account name. A cloud session keeps its own privacy line
+   (exit 16, without the Windows form) and this item does not run there. It does not find every
+   identifier (no UUIDs, no names, no home directory in another place, none
+   glued to an option such as `cmake -S`): the self-review still comes first.
 
 The wrapper MUST NOT grow a semantic check; the #202 D1/D2 boundary is
 "mechanical token matching only". The 2→3 growth (#117 mention net) and the
