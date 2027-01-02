@@ -467,13 +467,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idd-891-verdict-open-fix`, `idd-350-integration-findings-e` and `idd-891-integration-findings-h`.
 - **A connection that breaks no longer ends a whole `/idd-all rest` (#984).** `rest-queue.py next` stopped the run when
   `git clone` or `git submodule update` failed once while it made the directory of an issue. It now tries again, three times
-  in all, after 10 and after 60 seconds, whatever git says: no list of messages names every way a connection breaks. It goes
-  on in the same folder, so a submodule that is there already is not fetched twice, and one that was cloned before the
-  connection broke gets its files too: git alone takes it for finished and leaves it empty. After the third failure the run
-  stops as before, and the reason says how often it was tried. The objects of a submodule that the repository you started in
-  has are copied from there, where every issue used to fetch them again; submodules of a submodule are still fetched. No
-  line shows the user or password of a URL. `/idd-all` runs `next` in the background, because a large repository takes longer
-  than one foreground command may. Change `idd-984-submodule-retry`.
+  in all, after 10 and after 60 seconds, whatever git says: no list of messages names every way a connection breaks. That
+  covers a file of the repository that Git LFS could not fetch. `next` goes on in the same folder: what git has fetched is
+  not fetched twice, and the files of the submodules are checked out anew, because git alone takes a submodule for finished
+  whose files are not all there. After the third failure the run stops as before, and the reason says how often it was
+  tried. The objects of a submodule that the repository you started in has are copied from there, where every issue used to
+  fetch them again; submodules of a submodule are still fetched. No line shows the user or password of a URL. `/idd-all`
+  runs `next` in the background, because a large repository takes longer than one foreground command may. The CI gate now
+  needs `scripts/lib/submodules.py` beside it: without that file it exits 4 and runs nothing. Changes
+  `idd-984-submodule-retry` and `idd-984-fix1`.
 - **`/idd-close` offers a sync only for the plugins an issue touched, also when the marketplace installs them from tags
   (#998).** `marketplace-members.py` read the directory of a plugin from path entries alone (#574), so in such a
   repository every close offered every plugin. A `git-subdir` entry of the repository itself now counts with its `path`.
