@@ -801,11 +801,12 @@ printf '%s\n' "$NUMBER"   # the one line on stdout: bundle mode takes the number
 ```bash
 [ -r "${DISC_QUOTE_FILE:-}" ] || { echo "✗ no provenance quote file (DISC_QUOTE_FILE='${DISC_QUOTE_FILE:-}') — give the path Step 1.7 printed, or make the quote again; not filing" >&2; exit 1; }
 if grep -qv '^>' "$DISC_QUOTE_FILE"; then echo "✗ provenance quote has a line without the leading > — not filing" >&2; exit 1; fi
-if python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" html < "$DISC_QUOTE_FILE"; then QUOTE_HTML=0; else QUOTE_HTML=$?; fi   # 0 沒有 HTML，1 有
-case "$QUOTE_HTML" in 0|1) ;; *) echo "✗ cannot tell whether the provenance quote has HTML (the reason is above) — not filing" >&2; exit 1 ;; esac
 # PROVENANCE_SOURCE_LINE = reference 格式裡以「> Source:」開頭的那一行
 # the label line is part of the quote (no blank line after it), so /idd-edit --correct protects the post (#410)
 provenance() { printf '## Provenance\n\n%s\n\n> **原文（opening post，逐字）**：\n' "$PROVENANCE_SOURCE_LINE"; cat "$DISC_QUOTE_FILE"; }
+# checked with the line above the post: what is code when it stands alone can be a tag below that line
+if provenance | python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/lib/summary_fold.py" html; then QUOTE_HTML=0; else QUOTE_HTML=$?; fi   # 0 沒有 HTML，1 有
+case "$QUOTE_HTML" in 0|1) ;; *) echo "✗ cannot tell whether the provenance quote has HTML (the reason is above) — not filing" >&2; exit 1 ;; esac
 BODY="$(
   cat <<'EOF'
 ## 摘要

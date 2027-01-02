@@ -113,7 +113,8 @@ def residue(rng, args):
 
 
 class Page(html.parser.HTMLParser):
-    """Where the headings of a page stand, as a browser builds it: a closing tag ends the last element of its name."""
+    """The headings of a page outside a quotation and in how many <details> each stands, as a browser builds it: a closing
+    tag ends the last element of its name."""
     def __init__(self):
         super().__init__()
         self.open, self.heads = [], []
@@ -121,9 +122,10 @@ class Page(html.parser.HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag not in ("br", "hr", "img", "input"):
             self.open.append(tag)
-        if tag == "h2":
-            self.heads.append("details" if "blockquote" not in self.open and self.open.count("details") == 1 else
-                              "quote" if "blockquote" in self.open else "top")
+
+    def handle_data(self, data):
+        if self.open[-1:] == ["h2"] and "blockquote" not in self.open:
+            self.heads.append(data + (" in %d" % self.open.count("details")))
 
     def handle_endtag(self, tag):
         if tag in self.open:
@@ -132,9 +134,12 @@ class Page(html.parser.HTMLParser):
 
 def quote(rng, args):
     from markdown_it import MarkdownIt
-    with_html = rng.random() < 0.6
-    lines = parts(rng, "post", 1, 3)[0] if not with_html else []
-    if with_html:
+    kind = rng.choice(("none", "first", "html", "html", "html"))
+    lines = parts(rng, "post", 1, 3)[0]
+    if kind == "first":   # the line "opening post" stands right above it, so this is no code block
+        lines = ["    </details>", ""] + [line for line in lines if "<" not in line]
+    elif kind == "html":
+        lines = []
         for _ in range(rng.randint(1, 3)):
             lines += rng.choice((["x"], ["a </details> b"], ["</details>", "", "## Problem"], ["<details>", "<summary>s</summary>", "", "x"],
                                  ["a <b>b</b> c"], ["- y", "", "  </details>"])) + [""]
@@ -150,9 +155,8 @@ def quote(rng, args):
                   PROVENANCE_SOURCE_LINE="> Source: a discussion", CLAUDE_PLUGIN_ROOT=args.plugin)
     page = Page()
     page.feed(MarkdownIt("commonmark").enable("table").render(got))
-    heads = [h for h in page.heads if h != "quote"]
-    have = "headings: %s; the quotation word for word: %s" % (" ".join(heads), post in got)
-    want = "headings: %s; the quotation word for word: True" % ("top details top" if with_html else "top details details")
+    have = "%s; the quotation word for word: %s" % (", ".join(page.heads), post in got)
+    want = "摘要 in 0, %s; the quotation word for word: True" % ("Provenance in 1, Problem in 1" if kind == "none" else "Problem in 1, Provenance in 0")
     return post, want, have + ("" if have == want else "\n\n" + got)
 
 

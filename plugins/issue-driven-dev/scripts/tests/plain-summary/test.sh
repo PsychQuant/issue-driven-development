@@ -85,7 +85,7 @@ assert_eq "issue from a discussion: every line of the quotation, in order" 1 "$(
 # a post with HTML is copied all the same, and it cannot end the fold: it stands below it (PR #1012, round 1)
 # spectra-scenario: plain-summary / A discussion whose post holds HTML / where the quotation goes
 n=0
-for post in $'> a\n> </details>\n>\n> ## Problem\n> b' $'> <details>\n> <summary>log</summary>\n>\n> x' '> a <b>word</b>' $'> <!--\n> x'; do
+for post in $'> a\n> </details>\n>\n> ## Problem\n> b' $'> <details>\n> <summary>log</summary>\n>\n> x' '> a <b>word</b>' $'> <!--\n> x' $'>     </details>\n>\n> x'; do
   n=$((n + 1)); printf '%s\n' "$post" > "$W/html$n"; disc "$W/html$n" > "$W/html.md"
   assert_eq "a post with HTML ($n): the fold is whole and has the other sections, the quotation stands below it" \
     "## Problem|</details>|## Provenance|$(tail -n 1 "$W/html$n")" "$(sed -n '/^## Problem/p;/^<\/details>$/p;/^## Provenance/p' "$W/html.md" | paste -sd '|' -)|$(tail -n 1 "$W/html.md")"

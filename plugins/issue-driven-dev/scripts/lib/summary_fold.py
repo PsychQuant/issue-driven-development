@@ -4,7 +4,7 @@
     printf '%s' "$COMMENT" | IDD_BLOCK="$AUDIT_BLOCK" python3 -I summary_fold.py put    the new comment
     printf '%s\\n' "$COMMENT" | python3 -I summary_fold.py end                           the line that closes the fold, from 1; 0: no fold
     printf '%s' "$COMMENT" | IDD_TODO='<sentence>' python3 -I summary_fold.py todo      the new comment
-    python3 -I summary_fold.py html < FILE                                              exit 0: no HTML in it · 1: there is some
+    printf '%s\\n' "$QUOTATION" | python3 -I summary_fold.py html                        exit 0: no HTML in it · 1: there is some
 
 Both texts open with a summary, and every other section stands below it in one fold:
 
