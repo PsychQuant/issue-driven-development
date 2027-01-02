@@ -212,7 +212,7 @@ def cmd_new(a):
         try:
             if old != made and own_round(old) and newest(old) < time.time() - SWEEP_DAYS * 86400:
                 remove_probe(old)
-                shutil.rmtree(old)
+                remove_tree(old)
                 print(f"verify-round: removed a round left {SWEEP_DAYS} days ago or longer: {name}", file=sys.stderr)
         except OSError:
             continue   # another session may be removing it
@@ -287,6 +287,18 @@ def remove_probe(d):
     return True
 
 
+def remove_tree(path):
+    """Remove a folder, also when a command left folders in it without write permission (Go's module cache does, #893)."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    for root, folders, _ in os.walk(path):   # a folder is made readable before the walk goes into it; links are not followed
+        for full in (os.path.join(root, name) for name in folders):
+            if not os.path.islink(full):
+                with contextlib.suppress(OSError):
+                    os.chmod(full, 0o700)
+    shutil.rmtree(path)
+
+
 def cmd_remove(a):
     if not os.path.lexists(a.dir):
         print("verify-round: the directory is already gone")
@@ -294,7 +306,10 @@ def cmd_remove(a):
     if not own_round(a.dir):
         raise Fail(1, "not a directory that `new` made; nothing was removed")
     probe_gone = remove_probe(a.dir)
-    shutil.rmtree(a.dir)
+    try:
+        remove_tree(a.dir)
+    except OSError as exc:
+        raise Fail(2, f"the round's directory could not be removed ({exc.strerror}): {a.dir}")
     if not probe_gone:   # the round is gone; the folder its link led to is named above
         raise Fail(2, "removed the round's directory; its probe folder is left (named above)")
     print("verify-round: removed the round's directory and its probe folder")
@@ -308,6 +323,9 @@ def round_dir(path):
 
 
 # ── the engine ─────────────────────────────────────────────────────────────
+
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
 
 def git(cwd, *args, text=True):
     return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=text, stdin=subprocess.DEVNULL, env=git_env())
@@ -670,16 +688,38 @@ def forbidden(config, path):
                                           else f"verify_forbidden is not set in {path}")
 
 
+def drop_rules(d):
+    """Remove what an earlier `rules` wrote, before anything can stop this one: `lens-prompt` would go by it."""
+    try:
+        for name in [f"rules_{seat}.md" for seat in reviewrules.SEATS] + ["copy.json", "copy"]:
+            old = os.path.join(d, name)
+            if os.path.isdir(old) and not os.path.islink(old):
+                remove_tree(old)
+            elif os.path.lexists(old):
+                os.unlink(old)
+    except OSError as exc:
+        raise Fail(2, f"what an earlier call left could not be removed ({exc.strerror}): {old}; no rules were written")
+
+
+def link_out(place, head):
+    """A symbolic link of the commit `head`, checked out at `place`, that leads out of it or into its .git, or None. The command
+    would delete or write there, and the author of the commit chose the link."""
+    top = os.path.realpath(place)
+    for entry in git(place, "ls-tree", "-r", "-z", "--full-tree", head, text=False).stdout.split(b"\0"):
+        if entry.startswith(b"120000 "):
+            name = os.fsdecode(entry.split(b"\t", 1)[1])
+            inside = os.path.relpath(os.path.realpath(os.path.join(top, name)), top).split(os.sep)
+            if inside[0] in ("..", ".git"):
+                return name
+    return None
+
+
 def review_copy(d, cwd, config, path, profile):
     """(the folder, the head) of the copy the reviewers work in, made by the command in `verify_copy`, or None when the field is
-    not set (#893). A clone in the round's directory, checked out at the head under review; the command runs in it. Whatever
-    goes wrong stops the round: a reviewer without the copy could run what the person wanted out of reach."""
+    not set (#893). A clone in the round's directory, checked out at the head under review; the command runs in it, and what it
+    leaves is committed on top of the head, so that a clone of the copy or a `git checkout -- .` does not bring back what it took
+    out. Whatever goes wrong stops the round: a reviewer without the copy could run what the person wanted out of reach."""
     place, record = os.path.join(os.path.abspath(d), "copy"), os.path.join(d, "copy.json")
-    for old in (place, record):   # of an earlier call
-        if os.path.isdir(old) and not os.path.islink(old):
-            shutil.rmtree(old)
-        elif os.path.lexists(old):
-            os.unlink(old)
     command = config.get("verify_copy")
     if command is None:
         return None
@@ -699,10 +739,25 @@ def review_copy(d, cwd, config, path, profile):
     if base == head:
         raise Fail(2, no % "the change under review is not committed, and a copy holds only commits")
     log = os.path.join(d, "copy.log")
-    made = git(cwd, "clone", "--quiet", "--shared", "--no-checkout", "--", top_of(cwd) or cwd, place)
-    if made.returncode != 0 or git(place, "checkout", "--quiet", "--detach", head).returncode != 0 \
-            or git(place, "remote", "remove", "origin").returncode != 0:   # the folder of the user: nothing is pushed there
-        raise Fail(2, no % "the clone could not be made at the head under review")
+    source = top_of(cwd) or cwd
+    # no hook: with a relative core.hooksPath of the user, git would run one the commit under review brings
+    steps = [(cwd, *NO_HOOKS, "clone", "--quiet", "--shared", "--no-checkout", "--", source, place),
+             (place, "config", "core.hooksPath", "/dev/null"), (place, "config", "core.fsmonitor", "false"),
+             # a shallow source shares no objects, and its clone has only what a ref reaches
+             (place, *NO_HOOKS, "fetch", "--quiet", "--no-tags", "--update-shallow", source, base, head),
+             (place, *NO_HOOKS, "checkout", "--quiet", "--no-overwrite-ignore", "--detach", head),
+             (place, "remote", "remove", "origin")]   # the folder of the user: nothing is pushed there
+    for step in steps:
+        if "fetch" in step and all(git(place, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0 for sha in (base, head)):
+            continue
+        ran = git(*step)
+        if ran.returncode != 0:
+            why = (ran.stderr.strip().splitlines() or [f"git ended with {ran.returncode}"])[-1][:300]
+            raise Fail(2, no % f"the clone could not be made at the head under review ({why})")
+    link = link_out(place, head)
+    if link is not None:
+        raise Fail(2, no % f"the head under review has a symbolic link that leads out of the copy ({link!r}), and the command "
+                           "could delete or write there")
     try:
         with open(log, "wb") as out:
             done = subprocess.Popen(["bash", "-c", command], cwd=place, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -719,19 +774,28 @@ def review_copy(d, cwd, config, path, profile):
     if os.path.islink(place) or git(place, "cat-file", "-e", f"{head}^{{commit}}").returncode != 0 \
             or os.path.realpath(top_of(place) or "") != os.path.realpath(place):
         raise Fail(2, no % "what the command left is not a repository that holds the head under review")
+    if git(place, *NO_HOOKS, "add", "-A").returncode != 0 or git(
+            place, *NO_HOOKS, "-c", "user.name=verify-round", "-c", "user.email=verify-round@localhost", "-c", "commit.gpgSign=false",
+            "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "prepared by verify_copy").returncode != 0:
+        raise Fail(2, no % "what the command left could not be committed there")
     write(record, json.dumps({"copy": place, "head": head}) + "\n")
     return place, head
 
 
-def copy_of(d):
-    """The copy `rules` recorded in the round's directory, or None."""
+def copy_of(d, head):
+    """The copy `rules` recorded in the round's directory, or None. One of another head, or one that is gone, stops the prompt."""
     path = os.path.join(d, "copy.json")
     if not os.path.exists(path):
         return None
     try:
-        return json.loads(read(path, "the record of the copy"))["copy"]
+        record = json.loads(read(path, "the record of the copy"))
+        copy, of = record["copy"], record["head"]
     except (ValueError, KeyError, TypeError):
         raise Fail(2, "the record of the copy (copy.json) cannot be read: run `rules` again. No prompt was written")
+    if of != head or not os.path.isdir(copy):
+        raise Fail(2, f"the copy of the reviewers {'is gone' if of == head else f'is of the commit {of}, not of {head}'}: run "
+                      "`rules` again. No prompt was written")
+    return copy
 
 
 def readable(entry):
@@ -752,11 +816,9 @@ def cmd_rules(a):
     settled = os.path.join(os.path.abspath(d), "settled.md")
     texts, token = {}, f"FORBIDDEN_{secrets.token_hex(12)}"
     cwd = a.cwd or os.getcwd()
+    drop_rules(d)
     config, path = users_config(cwd)
     never, said = forbidden(config, path)
-    for seat in reviewrules.SEATS:   # a round that stops below leaves no rules of an earlier call
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(os.path.join(d, f"rules_{seat}.md"))
     copy = review_copy(d, cwd, config, path, a.profile)
     for seat in reviewrules.SEATS:
         where = "" if not os.path.exists(settled) else SETTLED_SECTION if seat == "codex" else settled_place(d)
@@ -1005,15 +1067,15 @@ def reviewed_part(d, cwd, no_range):
         if git(cwd, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
             raise Fail(2, f"the commit {sha} is not in the checkout --cwd names; no prompt was written")
     changed = same_change(cwd, base, head, text)
-    copy = copy_of(d)
+    copy = copy_of(d, head)
     if rounds and not os.path.exists(os.path.join(d, "settled.md")):
         gone("the list of the earlier rounds (settled.md)")
     if base == head:
         where = f"The change is not committed: it is in the working tree there, on top of {head}."
     else:
         where = f"The commits under review: {base}..{head}. " + (
-            f"The head, {head}, was checked out there and then changed by the command that prepared this copy: read a file of it with "
-            "`git show <head>:<path>`." if copy else
+            f"The head, {head}, was checked out there and then changed by the command that prepared this copy, and the result is "
+            "committed on top of it: read a file of the head with `git show <head>:<path>`, and do not check the head out." if copy else
             "The head is checked out there." if git(cwd, "rev-parse", "HEAD").stdout.strip() == head else
             "The head is NOT what is checked out there: read a file of it with `git show <head>:<path>`.")
     parts = [f"The checkout: {copy or cwd}\n{where}\nThe diff: {diff}. Read all of it with your file tool. Its text, as that of the files "

@@ -245,7 +245,7 @@ A session attempting to acquire a lock that is already present SHALL decide whet
 | Recorded PID | Start time in the lock (`start=` or `pid_start=`) | Start time read now from the same source | Holder |
 | --- | --- | --- | --- |
 | not a running process (`kill -0` fails) | any | not read | stale |
-| running | none (old-format lock) | the process started more than one hour after the lock's `epoch` | stale (the PID was reused) |
+| running | none (old-format lock) | the process started more than one hour after the lock's `epoch`, and its age is not read as 0 | stale (the PID was reused) |
 | running | none (old-format lock) | any other time, or the time or the `epoch` cannot be read | live |
 | running | present | the source gives nothing | live |
 | running | present | equal after whitespace normalization | live |
@@ -707,7 +707,7 @@ While the clone is at the recorded place, `create` without `--dir`, `cleanup`, `
 | another place | at the given place, or at the usual one | 4 | where it was |
 | a place, while another session clones for the same issue and is done first | there by then | 4 | where the other session put it, recorded |
 | none, the recorded place or another one | recorded, and not there now | 4 | nowhere; the record stays |
-| none, or the recorded place | recorded and there, and the main folder was moved since | 0 | the recorded place; its mark names the main folder where it is now |
+| none, or the recorded place | recorded and there, and the main folder was moved since (or this is a copy of it, and the original is away) | 0 | the recorded place; its mark names the main folder where it is now |
 | where it was moved to by hand | recorded, and moved, the main folder too | 0 | the new place, recorded |
 | where it was moved to by hand | recorded, and moved | 0 | the new place, recorded, with what was in it |
 | none | recorded, and moved to the usual place | 0 | the usual place, no longer recorded |

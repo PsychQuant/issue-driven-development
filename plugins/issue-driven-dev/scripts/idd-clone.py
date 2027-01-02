@@ -859,7 +859,8 @@ def cleanup(n, root):
     rc, url, _ = git(top, "remote", "get-url", "origin")
     rc2, got, _ = git(dest, "remote", "get-url", "origin") if mark else (1, "", "")
     if not mark or rc != 0 or rc2 != 0 or not same_origin(top, url, got):
-        raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was removed")
+        raise Stop(4, f"{dest} is not the clone this helper made for #{n} from this folder's origin; nothing was "
+                      f"removed. When this main folder was moved since, run create {n} first: it takes the clone back")
     lock_id = f"idd-clone-cleanup-{secrets.token_hex(4)}"
     ns = f"refs/idd-clone-cleanup/{lock_id}/"   # the refs of this run's own fetch; removed before the second look
     refused = take_lock(dest, lock_id)

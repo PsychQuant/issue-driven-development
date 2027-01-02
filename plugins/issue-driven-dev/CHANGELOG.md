@@ -285,10 +285,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The reviewers of `/idd-verify` can be given a copy that your own command prepares (#893).** With `verify_copy` in your
-  `.claude/.idd/local.json`, the round clones the repository, runs that command in the clone, for example to take out a
-  test target that reaches real data, and tells every reviewer to work there. When the copy cannot be made, no reviewer is
-  dispatched. Without the field nothing changes. Change `idd-893-verify-copy`.
+- **The reviewers of `/idd-verify` can be given a copy that your own command prepares (#893).** With `verify_copy` in
+  your `.claude/.idd/local.json`, the round clones the repository, runs that command in the clone, for example to take
+  out a test target that reaches real data, and tells every reviewer to work there. What the command left is committed
+  in the clone, so that a checkout or a clone of it does not bring the test back. When the copy cannot be made, no
+  reviewer is dispatched. Without the field nothing changes. Change `idd-893-verify-copy`.
 - **`close-stage.py settle-merge` refuses what `push` refuses (#761).** In the directory of a rest run that recorded the
   issue, or that was stopped, it answers `unsettled` and names `/idd-close` instead of handing over the close.
 - **The rows the verify of PR #962 left open, and the old locks of #612.** Change `idd-888-verify-962-low-rows`.

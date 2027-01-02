@@ -240,6 +240,7 @@ aged "f18d … 3 days old -> reclaimed" "3-00:00:00" 1209600 0
 aged "f18e … older than the lock -> held" "20-01:02:03" 1209600 3
 aged "f18f … younger than the lock by less than an hour -> held" "05:00" 3000 3
 aged "f18g … its age cannot be read -> held" "-" 1209600 3
+aged "f18j … its age reads as 0, as where ps cannot tell -> held" "00:00" 1209600 3
 aged "f18h … the lock has no epoch -> held" "05:00" "" 3
 printf 'holder=ghost\npid=%s\nheartbeat=z\nepoch=%s\n' "$HOLD" "$((NOW - 1209600))" > "$R/.claude/.idd/tree-lock"
 IDD_TREE_LOCK_PROC="$NOPROC" bash "$HELPER" reclaim-stale --repo "$R"

@@ -750,13 +750,14 @@ An OPTIONAL shell command that **prepares the copy of the repository the reviewe
 | Value | What `verify-round.py rules` does |
 |-------|-----------------------------------|
 | absent | makes no copy: the reviewers read the checkout, as before |
-| a command of at most 2000 characters | clones the repository into the directory of the round, checks out the head under review, runs the command there with `bash -c`, and tells the five seats that can run commands to work in that copy and nowhere else |
-| anything else; a command that fails or takes more than 8 minutes; a change that is not committed; a copy that no longer holds the head under review | exits 2 and writes no rules: the round stops before a reviewer is dispatched |
+| a command of at most 2000 characters | clones the repository into the directory of the round, checks out the head under review, runs the command there with `bash -c`, commits the result on top of the head in that copy, and tells the five seats that can run commands to work in that copy and nowhere else |
+| anything else; a command that fails or takes more than 8 minutes; a change that is not committed; a head with a symbolic link that leads out of the copy; a copy that no longer holds the head under review | exits 2 and writes no rules: the round stops before a reviewer is dispatched |
 
 - The copy holds what is committed. Files git does not track, such as build output and a configuration, are not in it, and submodules are not checked out: the command does that when the tests need it.
 - The copy has no remote and is deleted with the directory of the round. Its path is in the rules and the prompts.
 - It counts only in the user's own file, like `verify_forbidden`: it is a command that runs on this machine. A script that the command takes from the repository is the one of the commit under review, which its author wrote; keep the script outside the repository.
 - A review of files, which has no commits, gets no copy, and one line says so.
+- What the command took out is still in the history of the copy. The rules say to check out no older commit there; a reviewer that does so anyway brings it back.
 - A reviewer that leaves the copy in spite of the rule is not stopped: the session can still read and run what this account can.
 
 ## Resolution algorithm (canonical)

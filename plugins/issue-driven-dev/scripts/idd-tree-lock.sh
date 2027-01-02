@@ -152,7 +152,7 @@ started_after_lock() {
     { gsub(/[ \t]/, "") } !/^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ { exit }
     { d = 0; if (split($0, p, "-") == 2) { d = p[1]; $0 = p[2] } n = split($0, t, ":"); s = 0
       for (i = 1; i <= n; i++) s = s * 60 + t[i]; printf "%d\n", d * 86400 + s }')"
-  [ -n "$up" ] || return 1
+  [ "${up:-0}" -gt 0 ] || return 1   # 0: a ps that cannot tell the age says so too
   [ $(( $(now_epoch) - up )) -gt $(( written + 3600 )) ]
 }
 

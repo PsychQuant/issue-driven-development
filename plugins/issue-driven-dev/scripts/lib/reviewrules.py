@@ -112,8 +112,10 @@ COPY = (
     "The code under review is for you in {copy}, a copy that the configuration of this repository (`verify_copy`) had prepared so "
     "that what reaches something real, such as a person's data, cannot run in it. Run commands only there or in a copy you make of "
     "it, never in the folder this session was started in and never in another clone or worktree of this repository. The command "
-    "that prepared it may have changed or removed files: when a file there differs from the head under review ({head}), what counts "
-    "is `git show {head}:<path>`, and that difference is no finding. When a finding needs something that is not in the copy, write "
+    "that prepared it may have changed or removed files, and the result is the last commit there, on top of the head under review "
+    "({head}): what counts is `git show {head}:<path>`, and that difference is no finding. Do not check out the head, the base or "
+    "another older commit, also not in a worktree or for one file, and do not revert the last commit: that brings back what was "
+    "taken out. When a finding needs something that is not in the copy, write "
     "in the finding that it was not run, and why.")
 
 

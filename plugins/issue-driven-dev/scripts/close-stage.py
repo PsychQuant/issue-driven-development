@@ -3298,7 +3298,8 @@ def cmd_settle(argv):
             flight = flight_of(rest, int(n)) if rest else None
             if rest and (rest.get("stop") or not flight or not at_dir(flight, cwd)):
                 over = ("the rest run was stopped (rest-queue.py stop)" if rest.get("stop") else
-                        f"the rest run does not have #{n} in flight in this directory any more (it recorded the issue)")
+                        f"the rest run does not have #{n} in flight any more (it recorded the issue)" if not flight else
+                        f"this directory is not the one the rest run made for #{n} (its path, its mark or its origin changed)")
                 return answer("unsettled", 3, reason=f"{over}, so it settles no merge here and everything is kept; read the pull "
                               f"request, and when it is merged close the issue with /idd-close #{n}")
             if kind == "merged":
