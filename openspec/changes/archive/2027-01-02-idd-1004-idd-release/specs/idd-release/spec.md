@@ -6,9 +6,9 @@
 
 What is installed now SHALL be read from the entry: the commit of its `ref` when that is a tag, or its `sha`; for a path, and for a `ref` that is a branch, the release tag of the version, and without one the commit that set the version. An entry of another repository is not one of this repository; an earlier name of this repository is this repository. When the folder of the plugin was renamed since, the folder of then counts for what was there then.
 
-Each pull request or direct commit that changed the folder of the plugin on the default branch SHALL be one row `change`, with the issues it is about: a number in the title, a line that starts with a word such as `Refs`, and a number behind such a word elsewhere in the text, also as `OWNER/REPO#N` or as an address of this repository. Code and a title that somebody wrote are no proof of a pull request or an issue: GitHub says which pull request brought a commit. The rows `problem` SHALL name what does not fit: no entry at all, an issue or a change that no entry names, an entry that a released version got after its release and not one that only reads differently, an issue that is still open, usage that stops working while no entry is marked BREAKING, a check of the branch that has not passed, a version on the branch that is higher than the installed one, and a tag that the entry names and that is not there. A line that the published commit already has in its changelog SHALL NOT count as an entry of the next version. The word BREAKING is a mark in bold, in brackets, in a heading and at the start of an entry; a sentence about the word is none. One mark ends the problem `unmarked`: whether each thing that stops working has its entry, `/idd-release` SHALL say after reading both lists.
+Each pull request or direct commit that changed the folder of the plugin on the default branch SHALL be one row `change`, with the issues it is about: a number in the title, a line that starts with a word such as `Refs`, and a number behind such a word elsewhere in the text, also as `OWNER/REPO#N` or as an address of this repository. Code and a title that somebody wrote are no proof of a pull request or an issue: GitHub says which pull request brought a commit. A merge on the way, such as of the default branch into the branch of a pull request, says with its title what it brought, and not what the change is about. The rows `problem` SHALL name what does not fit: no entry at all, an issue or a change that no entry names, an entry that a released version got after its release and not one that only reads differently, an issue that is still open, usage that stops working while no entry is marked BREAKING, a check of the branch that has not passed, a version on the branch that is higher than the installed one, and a tag that the entry names and that is not there. A line that the published commit already has in its changelog SHALL NOT count as an entry of the next version. The word BREAKING is a mark in bold, in brackets, in a heading and at the start of an entry; a sentence about the word is none. In small letters it is a mark in brackets and at the start of an entry or a heading, when it stands alone or as `breaking change` or `breaking for …`. A heading with nothing below it is none. One mark ends the problem `unmarked`: whether each thing that stops working has its entry, `/idd-release` SHALL say after reading both lists.
 
-A plugin that downloads an executable SHALL have a row `binary` for each sign of that: a version in `plugin.json`, or a file below `bin/` or `hooks/` that downloads a release. `/idd-release` SHALL then suggest the number of the release of that executable, unless the repository describes another way.
+A plugin that downloads an executable SHALL have a row `binary` for each sign of that: a version in `plugin.json`, or a file below `bin/` or `hooks/` that downloads a release. `/idd-release` SHALL then suggest the number of the release of that executable, unless the repository describes another way. Every heading of the files in the root of the repository that is about its own releases SHALL be a row `steps`. `/idd-release` SHALL read those sections before a person decides, and say what has to be done before the release.
 
 #### Scenario: A person asks what the next version holds
 
@@ -35,6 +35,7 @@ A plugin that downloads an executable SHALL have a row `binary` for each sign of
 | a pull request whose text has `- a thing. Refs acme/shop#21` and `- this fixes #22, #23`, and #24 in its title | #21 to #24 |
 | `Refs #6` in code, or `other/repo#6` | not #6 |
 | the two commits of a pull request that was rebased | one row, the pull request |
+| `Merge main (#22)` inside a pull request | not #22 |
 | a commit that no pull request brought, and its title ends with the number of a merged one | the commit, which names that pull request |
 | a commit that names an issue that cannot be read | that number, `not read`; it is not among those that name none |
 
@@ -44,7 +45,7 @@ A plugin that downloads an executable SHALL have a row `binary` for each sign of
 | --- | --- |
 | an entry below a fenced block that has the heading of the released version in it | pending |
 | a new entry under the released version, with or without a number | `late` |
-| an entry of the released version in other words | no problem |
+| an entry of the released version in other words, also when it names one more issue now | no problem |
 
 ##### Example: where the published version is read
 
@@ -78,12 +79,13 @@ The row `suggest` SHALL hold the lowest version number that the facts allow, wit
 | a fix | `patch`, 1.2.1 |
 | a fix, and an old entry that says BREAKING and was there in 1.2.0 | `patch`, 1.2.1 |
 | a new skill, or a new option in an `argument-hint` | `minor`, 1.3.0 |
-| an entry under `### Added` | `minor`, 1.3.0 |
+| an entry under `### Added`, also below a deeper heading | `minor`, 1.3.0 |
 | a heading `### Added` with nothing new below it | `patch`, 1.2.1 |
 | a skill, a command, an agent or an MCP server is gone | `major`, 2.0.0 |
 | a skill can no longer be typed, or Claude can no longer run it | `major`, 2.0.0 |
 | a new entry that is marked BREAKING, a commit `feat!:`, or a commit with the footer `BREAKING CHANGE:` | `major`, 2.0.0 |
-| an entry that only speaks of the word BREAKING | not raised |
+| an entry that starts with `**Breaking:**` or has `(breaking)` in it, or one below `### Breaking changes` | `major`, 2.0.0 |
+| an entry that only speaks of the word BREAKING, or of breaking something; an empty heading `### Breaking` | not raised |
 | an option is gone from an `argument-hint` | `patch`, 1.2.1, with a row `look` |
 | `plugin.json` on the branch says 1.3.0 already | counted from 1.2.0, with the problem `raised` |
 | a skill of a plugin at 0.4.0 is gone | `major`, 0.5.0 |
@@ -121,9 +123,9 @@ When something cannot be read, the check SHALL say so in a row `unknown`, go on 
 
 `/idd-release` SHALL show the check, and then ask a person, with exactly three options for each plugin: publish, not now, or deal with one item first. Before a person chose to publish it SHALL change no file of the repository, commit nothing and push nothing. In an unattended run, when another skill or a loop called it, and when nobody answers, it SHALL print the check and end. It SHALL NOT offer to publish while `release-scope.py ready` has a row `stop`, as it always has in a cloud session.
 
-What a person decided on is what goes out. `release-scope.py ready` SHALL stop the release when something stands against it, among it that the default branch has moved since the check, whoever moved it. It SHALL run before the question, after the steps that the repository asks for before a release and directly before the first file is changed, and with `--prepared` each time `harness-devtools:plugin-deploy` stopped. When the default branch has moved, `/idd-release` SHALL NOT rebase the commits of the release, whatever that skill advises: it SHALL drop them and start again with the check.
+What a person decided on is what goes out. `release-scope.py ready` SHALL stop the release when something stands against it, among it that the default branch has moved since the check, whoever moved it. It SHALL run before the question, after the steps that the repository asks for before a release and directly before the first file is changed, and with `--prepared` before `harness-devtools:plugin-deploy` is called and each time it stopped. With `--prepared` it SHALL show each commit that goes out with the release, with its files; what is more than the changelog, the READMEs and the version numbers SHALL go to the person before it goes out. When the default branch has moved, `/idd-release` SHALL NOT rebase the commits of the release, whatever that skill advises: it SHALL drop them and start again with the check.
 
-The steps the repository describes for its own releases SHALL be followed, also those for after the release. The version, the tag and the push SHALL be left to `harness-devtools:plugin-deploy`, and `/idd-release` SHALL NOT push or tag by itself, also not when that skill stops. A release that does not go out SHALL NOT leave its commits on the default branch of the clone, and commits that are not of this release SHALL NOT be dropped.
+The steps the repository describes for its own releases SHALL be followed, also those for after the release. The version, the tag and the push SHALL be left to `harness-devtools:plugin-deploy`, and `/idd-release` SHALL NOT push or tag by itself, also not when that skill stops. A release that does not go out SHALL NOT leave its commits, its changed files or its tag in the clone, and commits and files that are not of this release SHALL NOT be dropped. While it is not known whether the release went out, nothing SHALL be dropped.
 
 #### Scenario: A person chooses to publish
 
@@ -138,8 +140,9 @@ The steps the repository describes for its own releases SHALL be followed, also 
 | a cloud session | `stop`, exit code 1 |
 | the default branch moved after the check | `stop`, start again |
 | the same, with `--prepared`, and the commits of the release are here | `stop` twice: start again, and the command that drops these commits; the same after a rebase |
-| the checkout has commits that `origin` does not have | `stop`, with the commits and the command that drops them; `ok` with `--prepared` |
-| with `--prepared`, `origin` has the commits of the checkout already | `stop`: the release is out, and the check of the installed one is next |
+| the checkout has commits that `origin` does not have | `stop`, with the commits and the command that drops them; with `--prepared` a row `local` for each, with its files, and `ok` |
+| with `--prepared`, `origin` has the commits of the checkout already, also when somebody pushed on top of them | `stop`: the release is out, and the check of the installed one is next |
+| `origin` cannot be read | `stop`, with the reason |
 | the checkout is behind `origin`, or on another branch | `stop` |
 | a file that is not committed | `stop` |
 | the plugin is not in `plugins/<name>`, the only place `plugin-deploy` publishes from | `stop` |

@@ -128,7 +128,7 @@ new	skill or command: /three
 suggest	major	2.0.0	can no longer be typed: /two
 problem	no-changelog	no entry under a version that is not released yet names #6
 problem	no-changelog	these changes name no issue, and no entry names their pull request: PR #12
-problem	late	[1.2.0] was released before it got its entry for #7
+problem	late	[1.2.0] was released before it got this entry: Came too late (#7)
 problem	open	merged, and the issue is still open: #5
 problem	unmarked	something stops working for users, and no entry that is not released yet says BREAKING
 other	beta	0.4.0	1
@@ -168,6 +168,11 @@ note '### Added
 ### Fixed
 
 - Something (#6)'; number "a heading Added with nothing below it" "patch|1.2.1" "x (#6)"
+note '### Added
+
+#### Skill one
+
+- Something (#6)'; number "an entry under a deeper heading below Added" "minor|1.3.0" "x (#6)"
 g rm -q -r plugins/alpha/skills/one; number "a skill is gone" "major|2.0.0" "x (#6)"
 g rm -q plugins/alpha/agents/helper.md; number "an agent is gone" "major|2.0.0" "x (#6)"
 g rm -q plugins/alpha/commands/go.md; number "a command is gone" "major|2.0.0" "x (#6)"
@@ -177,6 +182,19 @@ skill plugins/alpha/skills/two 'user-invocable: false
 skill plugins/alpha/skills/two 'user-invocable: false   # only for other skills
 '; note '- Says so when a BREAKING mark is missing (#6)'; number "… with a comment behind the value" "major|2.0.0" "x (#6)"
 assert_eq "number: a sentence about the word BREAKING marks nothing" "1 " "$(of problem | grep -c unmarked) $(of marked)"
+note '### Breaking
+
+### Changed
+
+- Breaking a long line in two works (#6)
+- One line that **breaking** is in, and (breaking a rule) (#6)
+- No breaking changes (#6)'; number "an empty heading Breaking, and sentences with the word in small letters" "patch|1.2.1" "x (#6)"
+for line in '- **Breaking:** x (#6)' '- **Breaking for direct consumers**: x (#6)' '- Breaking change: x (#6)' '- The other name（breaking）。 (#6)' '- x [breaking] (#6)'; do
+  note "$line"; number "marked in small letters: $line" "major|2.0.0" "x (#6)"
+done
+note '### Breaking changes
+
+- x (#6)'; number "a heading Breaking changes with an entry" "major|2.0.0" "x (#6)"
 skill plugins/alpha/skills/two 'disable-model-invocation: true
 '; number "Claude can no longer run a skill" "major|2.0.0" "x (#6)"
 note '- **BREAKING**: another way to call it (#6)'; number "an entry says BREAKING" "major|2.0.0" "x (#6)"
@@ -262,6 +280,15 @@ assert_eq "what names an issue: … a change that could not be read is not calle
   "no-changelog|these changes name no issue, and no entry names their pull request: $(g rev-parse --short=12 HEAD~3)" "$(of problem | grep 'name no issue')"
 assert_exit "what names an issue: … and the exit code says it" 1 "$RC"
 
+# main merged into the branch of a pull request: the numbers in the title of that merge are those of other changes
+START; g checkout -q -b topic2; echo f > "$R/plugins/alpha/a.sh"; commit "fix: a (#21)"; g checkout -q -b inner; echo f > "$R/plugins/alpha/i.sh"; commit "no number"
+g checkout -q topic2; echo f > "$R/plugins/alpha/t.sh"; commit "more"; g merge -q --no-ff -m "Merge pull request #31 from acme/inner" inner
+g checkout -q main; echo f > "$R/plugins/alpha/b.sh"; commit "fix: b (#22)"; direct; g checkout -q topic2; g merge -q --no-ff -m "Merge main (#22, #23) into topic2" main
+g checkout -q main; g merge -q --no-ff -m "Merge pull request #11 from acme/topic2" topic2; push; run --plugin alpha
+assert_eq "what names an issue: not the title of a merge of main" "PR #11|Fix a thing|a.sh, i.sh, t.sh|#21; PR #31
+$(g rev-parse --short=12 HEAD^1)|fix: b (#22)|b.sh|#22" "$(of change)"
+g branch -q -D topic2 inner
+
 # spectra-scenario: idd-release / A person asks what the next version holds / what an entry is
 START; echo f > "$R/plugins/alpha/a.sh"; note '- An example, which is no heading (#6):
 
@@ -270,13 +297,17 @@ START; echo f > "$R/plugins/alpha/a.sh"; note '- An example, which is no heading
   ```
 
 - After the example (#8)'
-sed 's/^- A thing (#1)$/- A thing, in better words (#1)\
+sed 's/^- A thing (#1)$/- A thing, in better words (#1), taken back by #9\
 - Late, without a number/' "$R/plugins/alpha/CHANGELOG.md" > "$W/changelog" && cp "$W/changelog" "$R/plugins/alpha/CHANGELOG.md"
 commit "a (#6, #8)"; push; direct; run --plugin alpha
 assert_eq "what an entry is: below a heading in a fence it is still pending" "changelog: pending
 changelog: pending" "$(of issue | cut -d'|' -f3)"
 assert_eq "what an entry is: one that came late, and one that only reads differently" \
   "late|[1.2.0] was released before it got this entry: Late, without a number" "$(of problem)"
+START; printf '# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-02-01\n\n- Of another release (#7)\n\n## [1.1.0]\n\n- A thing (#1)\n' > "$R/plugins/alpha/CHANGELOG.md"
+commit "a (#6)"; push; direct; run --plugin alpha
+assert_eq "what an entry is: a released heading that was given to other entries" \
+  "late|[1.2.0] was released before it got this entry: Of another release (#7)" "$(of problem | grep late)"
 START; mkdir "$R/shared"; g mv plugins/alpha/skills shared/skills; ln -s ../../shared/skills "$R/plugins/alpha/skills"
 g mv plugins/alpha/CHANGELOG.md CHANGELOG.md; ln -s ../../CHANGELOG.md "$R/plugins/alpha/CHANGELOG.md"
 sed 's/^## \[Unreleased\]$/&\
@@ -379,7 +410,7 @@ deploy() { printf '{"name": "harness-devtools", "version": "%s"}' "$1" > "$DEPLO
 ready() { # label, the expected rows (one pattern for each), commit of the check, [more arguments]; $ON is the plugin
   local label="$1" rows="$2" commit="$3"; shift 3
   OUT=$(CLAUDE_CODE_REMOTE="${CLOUD:-}" IDD_PLUGIN_DIRS="$DEPLOY" HOME="$W" python3 -I "$SCRIPT" ready --repo-root "$R" --plugin "${ON:-alpha}" --commit "$commit" "$@" 2>&1); RC=$?
-  assert_exit "ready: $label" "$([ "${rows%%	*}" = ok ] && echo 0 || echo 1)" "$RC"
+  assert_exit "ready: $label" "$(case "$rows" in *"ok	main"*) echo 0 ;; *) echo 1 ;; esac)" "$RC"
   assert_eq "ready: $label: the number of rows" "$(printf '%s\n' "$rows" | grep -c .)" "$(printf '%s\n' "$OUT" | grep -c .)"
   while IFS= read -r row; do assert_grep "ready: $label: what it says" "$row" "$OUT"; done <<< "$rows"
 }
@@ -391,18 +422,31 @@ echo x > "$R/extra"; ready "a file that is not committed" "not committed" "$BASE
 g config status.showUntrackedFiles no; ready "… also when the user does not want to see it" "not committed" "$BASE12"; g config --unset status.showUntrackedFiles
 commit "prepare"; OWN=$(g rev-parse --short HEAD)
 ready "a commit that origin does not have" "commits that origin does not have: $OWN prepare. When a release that did not go out left them, \`git reset --keep origin/main\`" "$BASE12"
-ready "the commit of this release" "ok	main	$BASE12" "$BASE12" --prepared
+ready "the commit of this release" "local	$(g rev-parse --short=12 HEAD)	prepare	extra
+ok	main	$BASE12" "$BASE12" --prepared
+echo x > "$R/plugins/alpha/wip.sh"; commit "wip: half done"
+ready "a commit that is not of this release is shown too" "local	$(g rev-parse --short=12 HEAD)	wip: half done	plugins/alpha/wip.sh
+local	$(g rev-parse --short=12 HEAD~1)	prepare	extra
+ok	main	$BASE12" "$BASE12" --prepared; g reset -q --hard HEAD~1
 git clone -q "$W/o.git" "$W/other"; git -C "$W/other" commit -q --allow-empty -m "feat!: of somebody else"; git -C "$W/other" push -q origin main
 NEXT=$(git -C "$W/other" rev-parse HEAD)
 MOVED="main moved to $(printf %.12s "$NEXT") after the check: start again
-$OWN prepare. When a release that did not go out left them, \`git reset --keep origin/main\`"
+$OWN prepare. When a release that did not go out left them, \`git reset --keep origin/main\`
+local	"
 ready "somebody pushed after the check" "$MOVED" "$BASE12" --prepared
 g rebase -q origin/main; OWN=$(g rev-parse --short HEAD)
 ready "… and a rebase does not help" "$(printf '%s' "$MOVED" | sed "s/^.* prepare/$OWN prepare/")" "$BASE12" --prepared
 g reset -q --keep origin/main; ready "… and dropping the commits does" "ok	main	$(printf %.12s "$NEXT")" "$NEXT"
 ready "main moved after the check" "after the check: start again" "$BASE12"
-ready "the push arrived, and the answer did not" "origin/main is this checkout already" "$BASE12" --prepared
-g reset -q --hard "$BASE"; ready "a clone that is behind" "behind origin: \`git merge --ff-only origin/main\`" "$NEXT"
+commit_out() { echo "$1" > "$R/plugins/alpha/out"; commit "$1"; }
+commit_out "release: alpha v1.3.0"; OWN=$(g rev-parse --short HEAD); g push -q origin main
+ready "the push arrived, and the answer did not" "origin/main has the commits of this checkout already: $OWN release: alpha v1.3.0. When the release is one of them, it is out" "$(printf %.12s "$NEXT")" --prepared
+git -C "$W/other" pull -q; git -C "$W/other" commit -q --allow-empty -m "on top"; git -C "$W/other" push -q origin main
+ready "… and somebody pushed on top of it" "origin/main has the commits of this checkout already: $OWN release: alpha v1.3.0. When the release is one of them, it is out" "$(printf %.12s "$NEXT")" --prepared
+g reset -q --hard "$NEXT"; ready "… but not when the release is not in the checkout" "after the check: start again
+behind origin" "$(printf %.12s "$NEXT")" --prepared
+g remote set-url origin "$W/gone.git"; ready "origin cannot be read" "git ls-remote: " "$BASE12" --prepared; g remote set-url origin "$W/o.git"
+g reset -q --hard "$BASE"; ready "a clone that is behind" "behind origin: \`git merge --ff-only origin/main\`" "$(git -C "$W/other" rev-parse HEAD)"
 START; push; g checkout -q -b beside; ready "another branch" "the checkout is on beside" "$BASE12"; g checkout -q main
 deploy 3.4.9; ready "a harness-devtools that is too old" "harness-devtools 3.5.0 or later publishes" "$BASE12"
 assert_grep "… and a running session keeps the old one" "then restart Claude Code" "$OUT"
@@ -461,11 +505,12 @@ for word in empty no-changelog late unmarked open ci raised not-there; do   # ev
   assert_grep_re "the program prints the problem $word" "\"problem\", \"$word\"" "$(cat "$SCRIPT")"
   assert_grep "… and the skill says what to do about it" "| \`$word\` |" "$(cat "$SKILL")"
 done
-for word in 'moved … after the check' 'is this checkout already'; do   # what ready says when plugin-deploy stopped
+assert_grep "the skill says what to do when origin cannot be read" 'git ls-remote`' "$(cat "$SKILL")"
+for word in 'moved … after the check' 'has the commits of this checkout already'; do   # what ready says when plugin-deploy stopped
   assert_grep "the skill names a row of ready: $word" "$word\`" "$(cat "$SKILL")"
   assert_grep "… and the program says it" "${word#*… }" "$(cat "$SCRIPT")"
 done
 assert_eq "the program has no other problem" 8 "$(grep -oE '"problem", "[a-z-]+"' "$SCRIPT" | sort -u | grep -c .)"
-refute_grep_re "the skill pushes and tags nothing by itself" '^ *git (push|tag)|`git (push|tag) ' "$(cat "$SKILL")"
+refute_grep_re "the skill pushes and tags nothing by itself" '^ *git (push|tag)|`git (push|tag [^-])' "$(cat "$SKILL")"
 
 print_summary "release-scope"

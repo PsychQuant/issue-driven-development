@@ -22,7 +22,7 @@ Rows, separated by tabs, the first word says which one it is:
     published  version, commit, how it was found
     branch     default branch, commit, version of plugin.json there
     binary     file, version or ?: a sign that the plugin downloads an executable, whose release has a number of its own
-    steps      file:line, heading: where the repository describes its own release
+    steps      file:line, heading: where the repository describes its own release, each heading of that kind
     ci         passed|failed|running|none, names or a number: the checks GitHub has for the commit of the branch
     change     PR #n or a commit, title, files per folder, the issues and merged pull requests it names
     issue      #n, open|closed, changelog: pending|released|no, title. `pending` is a section that is not released yet
@@ -42,7 +42,8 @@ marketplace.json with a plugin of its own, or none of that name.
 
 ready answers whether the release can be made here and now: a row `ok`, or a row `stop` for each reason against it. SHA is the
 commit of the row `branch`, at least 12 digits: what a person decided on is what goes out. With --prepared the commits of the
-release are there already: a commit of the branch that origin does not have is then no reason. Exit code 0, 1; 2 usage.
+release are there already: a commit of the branch that origin does not have is then no reason, and each has a row `local`: the
+commit, its title, its files. They go out with the release, so somebody has to know each one. Exit code 0, 1; 2 usage.
 
 installed installs the plugin from the marketplace into an empty configuration, as somebody new does, and compares it. One
 row: `ok`, `wrong` or `unknown`, and before it a row `warning` for each warning of Claude Code, such as a dependency of another
@@ -81,8 +82,12 @@ STEPS = re.compile(r"#{1,4}\s+.*(\breleas(e|ing)\b(?! notes)|\bpublish(ing)?\b|�
 STEP_FILES = re.compile(r"(README[^/]*|CONTRIBUTING|RELEASING|RELEASE|CLAUDE|AGENTS)\.md\Z", re.I)
 MERGE_SUBJECT = re.compile(r"Merge pull request #(\d{1,9}) from ")
 BANG = re.compile(r"[a-z]+(\([^)]*\))?!: ")
-# the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none
-MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b|\bBREAKING[ -]CHANGES?\s*:")
+# the word as a mark: bold, in brackets, in a heading or at the start of an entry; a sentence about the word is none. In small
+# letters it is one at the start of an entry or a heading and in brackets, when it is not about breaking something
+MARK = re.compile(r"\*\*\W*BREAKING\b|[(\[（]BREAKING\b|^#+\s.*\bBREAKING\b|^[-*+]\s+\W*BREAKING\b|\bBREAKING[ -]CHANGES?\s*:"
+                  r"|(?i:(?:^(?:#+|[-*+])\s+\W*|[(\[（])breaking(?:[ -]changes?\b|\s+for\b|\s*[^\w\s]|\s*$))")
+ADDED = re.compile(r"###\s+(added|新增)", re.I)
+HEADING = re.compile(r"(#{1,6})\s")
 # the issues a commit or a pull request says it is about, wherever in a line: `- a second thing. Refs #5, #6`
 SAYS = re.compile(r"(?<![\w-])(?:refs?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#\d+(?!\d)(?:(?:\s*[,、&]\s*|\s+and\s+)#\d+(?!\d))*", re.I)
 ENTRY = re.compile(r"[-*+] ")
@@ -383,33 +388,43 @@ class Changelog:
             if h in then and h != "unreleased" or number(h) and last and number(h) <= last:
                 released += lines
                 if h in then:
-                    self.late += [(h, x) for x in self.came_late(repo, [x for x in lines if x not in known], lines, then[h])]
+                    self.late += [(h, x) for x in self.came_late(repo, lines, known, then[h], set(text.split("\n")))]
             else:
                 # A line that the published commit has is installed already, whatever heading it stands under
                 self.pending += [x for x in lines if x.startswith("#") or x not in known]
         self.pending_numbers, self.released_numbers = repo.named("\n".join(self.pending)), repo.named("\n".join(released))
 
     @staticmethod
-    def came_late(repo, new, lines, then):
-        """What a released version got after its release: the numbers, or the entries when there are more of them than before.
-        An entry that only reads differently now is none."""
+    def came_late(repo, lines, known, then, today):
+        """The entries that a released version got after its release. One that only reads differently now, or names one more issue,
+        is none: for each entry of then that is nowhere in the changelog of today, one of the new ones is taken for it."""
         before = repo.named("\n".join(then))
-        numbers = repo.named("\n".join(new)) - before
-        if numbers:
-            return [f"its entry for {told(sorted(numbers))}"]
-        more = sum(bool(ENTRY.match(x)) for x in lines) - sum(bool(ENTRY.match(x)) for x in then)
-        own = sorted((x for x in new if ENTRY.match(x)), key=lambda x: bool(repo.named(x) & before))     # the likely edits last
-        return [f"this entry: {short(x[2:], 80)}" for x in own][:max(more, 0)]
+        new = sorted((x for x in lines if ENTRY.match(x) and x not in known), key=lambda x: bool(repo.named(x) & before))    # the likely edits last
+        gone = sum(bool(ENTRY.match(x)) and x not in today for x in then)
+        return [short(x[2:].strip(), 120) for x in new][:max(len(new) - gone, 0)]
+
+    def below(self, heading):
+        """[(line, has it text below it)] of the headings of the pending sections that match. A deeper heading ends none."""
+        found, depth = [], None
+        for line in self.pending:
+            m = HEADING.match(line)
+            if m and (depth is None or len(m.group(1)) <= depth):
+                depth = None
+                if heading.search(line):
+                    depth = len(m.group(1))
+                    found.append([line, False])
+            elif not m and line.strip() and depth is not None:
+                found[-1][1] = True
+        return found
 
     def added(self):
         """Is there an entry under a heading Added?"""
-        under = False
-        for line in self.pending:
-            if line.startswith("#"):
-                under = bool(re.match(r"###\s+(added|新增)", line, re.I))
-            elif under and line.strip():
-                return True
-        return False
+        return any(text for _, text in self.below(ADDED))
+
+    def marked(self):
+        """The lines that are marked BREAKING. A heading with nothing below it is none."""
+        full = {line for line, text in self.below(MARK) if text}
+        return [x for x in self.pending if MARK.search(x) and (x in full or not HEADING.match(x))]
 
     def says(self, numbers):
         return "pending" if numbers & self.pending_numbers else "released" if numbers & self.released_numbers else "no"
@@ -588,17 +603,17 @@ class Landing:
         repo = plugin.repo
         self.commit, self.parents = commit, parents
         first = [f"{parents[0]}..{commit}"] if parents else [commit]
-        out = repo.git("log", f"--format=%x00%s{SUBJECT}%b", *first, "--", *plugin.paths)
-        at, own = repo.git("log", "-1", "--format=%ct%x00%s" + SUBJECT + "%b", commit).split("\0", 1)
-        self.time, self.title = int(at), own.split(SUBJECT, 1)[0]
-        self.messages = [own] + [m for m in out.split("\0") if m]
-        self.refs = set()
-        for message in self.messages:
-            subject, _, body = message.partition(SUBJECT)
+        out = repo.git("log", f"--format=%x00%P{SUBJECT}%s{SUBJECT}%b", *first, "--", *plugin.paths)
+        at, self.title, text = repo.git("log", "-1", f"--format=%ct{SUBJECT}%s{SUBJECT}%b", commit).split(SUBJECT, 2)
+        self.time, self.refs, self.bang = int(at), set(), False
+        for before, subject, body in [("", self.title, text)] + [m.split(SUBJECT, 2) for m in out.split("\0") if m]:
+            m = MERGE_SUBJECT.match(subject)
+            if " " in before:       # a merge on the way, such as `Merge main (#7)`: what it brought is not what this is about
+                subject = m.group() if m else ""
             self.refs |= repo.named(subject) | repo.said(body, issuerefs.COMMIT_REFS)
+            self.bang = self.bang or bool(BANG.match(subject) or re.search(r"^BREAKING[ -]CHANGE: ", f"{subject}\n{body}", re.M))
         m = MERGE_SUBJECT.match(self.title)
         self.maybe = int(m.group(1)) if m else None
-        self.bang = any(BANG.match(x) or re.search(r"^BREAKING[ -]CHANGE: ", x.replace(SUBJECT, "\n"), re.M) for x in self.messages)
         names = repo.git("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames", "--name-only",
                          *([parents[0], commit] if parents else ["--root", commit]), "--", *plugin.paths)
         self.folders = collections.Counter()
@@ -711,7 +726,7 @@ def check_one(plugin, github, checks):
     except Unread as e:
         complete = bool(row("unknown", f"{plugin.name}: what stops working and what is new: {e}"))
     breaks += [f"{x.commit[:12]} is marked as a breaking change: {x.title}" for x in landings if x.bang]
-    marked = [line for line in changelog.pending if MARK.search(line)]
+    marked = changelog.marked()
     for word, lines in (("breaks", breaks), ("new", new), ("look", look), ("marked", marked)):
         for line in lines:
             row(word, short(line.strip()) if word == "marked" else line)
@@ -724,7 +739,7 @@ def check_one(plugin, github, checks):
         row("problem", "no-changelog", "these changes name no issue, and no entry names their pull request: "
             + ", ".join(f"PR #{x.pull}" if x.pull else x.commit[:12] for x in silent))
     for h, what in changelog.late:
-        row("problem", "late", f"[{h}] was released before it got {what}")
+        row("problem", "late", f"[{h}] was released before it got this entry: {what}")
     if still_open:
         row("problem", "open", f"merged, and the issue is still open: {told(still_open)}")
     if breaks and not marked:
@@ -737,15 +752,13 @@ def check_one(plugin, github, checks):
 
 
 def steps(repo):
-    shown = 0
     for path in repo.files(repo.head, "."):
         if "/" in path or not STEP_FILES.match(path):
             continue
         text = repo.file(repo.head, path) or ""
         for i, line in issuerefs._numbered_outside_fences(text):
-            if STEPS.match(line) and shown < 8:
+            if STEPS.match(line):
                 row("steps", f"{path}:{i + 1}", line.strip("# ").strip())
-                shown += 1
 
 
 def check(args):
@@ -813,6 +826,15 @@ def check(args):
 DEPLOY = ("harness-devtools", "che-plugin-devtools", "3.5.0")   # what publishes: its skill plugin-deploy, and since when it fits
 
 
+def since(repo, commit):
+    """What the checkout has on top of the commit that was checked. Nothing when the history does not hold that one any more."""
+    try:
+        repo.git("merge-base", "--is-ancestor", commit, "HEAD")
+        return repo.git("log", "--format=%h %s", f"{commit}..HEAD").splitlines()
+    except Unread:
+        return []
+
+
 def ready(args):
     repo, reasons = Repo(args.repo_root), []
     tip, there = f"origin/{repo.default}", f"plugins/{args.plugin}"
@@ -821,10 +843,11 @@ def ready(args):
     if not repo.files(repo.head, f"{there}/.claude-plugin/plugin.json"):
         reasons.append(f"{there} is not on {repo.default}, and plugin-deploy publishes only plugins of that folder")
     moved = not repo.head.startswith(args.commit)
-    branch, here = repo.git("branch", "--show-current").strip(), repo.git("rev-parse", "HEAD").strip()
+    branch = repo.git("branch", "--show-current").strip()
     own = repo.git("log", "--format=%h %s", f"{repo.head}..HEAD").splitlines()
-    if moved and args.prepared and here == repo.head:
-        reasons.append(f"{tip} is this checkout already: when its last commit is the release, it is out, and `installed` is next")
+    sent = since(repo, args.commit) if moved and args.prepared and not own else []
+    if sent:        # also when somebody pushed on top of it
+        reasons.append(f"{tip} has the commits of this checkout already: {short('; '.join(sent))}. When the release is one of them, it is out, and `installed` is next")
     elif moved:
         reasons.append(f"{repo.default} moved to {repo.head[:12]} after the check: start again, so that what goes out was checked")
     if branch != repo.default:
@@ -832,7 +855,7 @@ def ready(args):
     elif own and (moved or not args.prepared):
         reasons.append(f"{repo.default} here has commits that origin does not have: {short('; '.join(own))}. "
                        f"When a release that did not go out left them, `git reset --keep {tip}` drops them; keep work of your own on a branch first")
-    elif repo.git("rev-list", "-1", f"HEAD..{repo.head}").strip():
+    elif not sent and repo.git("rev-list", "-1", f"HEAD..{repo.head}").strip():
         reasons.append(f"{repo.default} here is behind origin: `git merge --ff-only {tip}`")
     if not args.prepared and repo.git("status", "--porcelain", "--untracked-files=normal").strip():
         reasons.append("the working tree has changes that are not committed")
@@ -844,6 +867,10 @@ def ready(args):
         reasons.append(f"{found.get('reason')}: {name} {least} or later publishes. Install it with `claude plugin marketplace add "
                        f"PsychQuantAgent/{market}` and `claude plugin install {name}@{market}`, or update it with `claude plugin update "
                        f"{name}@{market}`; then restart Claude Code, because a running session keeps the old one, and run /idd-release again")
+    for commit in repo.git("rev-list", f"{repo.head}..HEAD").split() if args.prepared else ():
+        names = [n for n in repo.git("diff-tree", "-r", "-z", "--name-only", f"{commit}^", commit).split("\0") if n]
+        row("local", commit[:12], repo.git("log", "-1", "--format=%s", commit).strip(),
+            ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else ""))
     for reason in reasons:
         row("stop", reason)
     if not reasons:

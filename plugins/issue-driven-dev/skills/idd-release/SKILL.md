@@ -99,7 +99,9 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/release-scope.py" check --repo-root "$
 
 **版本號**：`suggest` 是最低的號碼。內容比程式看到的更大時，建議更高的，並說明理由。要建議比它低的，必須寫出哪一列為什麼不算。
 
-有 `binary` 列時，這個 plugin 會下載執行檔。plugin 的版本號要等於它的執行檔那個 release 的號碼，而且執行檔先發布，除非 repo 自己的步驟（`steps` 那幾列）寫了別的做法。先讀那些步驟，再建議號碼；執行檔還沒有那個 release 時，把它列在「對不上的地方」。
+**repo 自己的步驟**：有 `steps` 列時，先讀那幾列指到的段落，再建議號碼。發版之前要先做的，列在「對不上的地方」，人才會在選「發布」之前看到；它寫的檢查只讀不寫時，現在就跑，說出結果。
+
+有 `binary` 列時，這個 plugin 會下載執行檔。plugin 的版本號要等於它的執行檔那個 release 的號碼，而且執行檔先發布，除非 repo 自己的步驟寫了別的做法。執行檔還沒有那個 release 時，也列在「對不上的地方」。
 
 **對不上的地方**，照 `problem` 的第二欄：
 
@@ -110,7 +112,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/release-scope.py" check --repo-root "$
 | `late` | 條目寫進了已經發布的版本底下 | 搬到 `[Unreleased]` |
 | `unmarked` | 現有用法失效，沒有條目標 BREAKING | 在那個條目標上 |
 | `open` | PR 合併了，issue 還開著 | 做完的用 `/idd-close`；只做一部分的說出來。不擋發布 |
-| `ci` | 那個 commit 的 CI 沒有全過 | 還在跑就等；失敗就先修 |
+| `ci` | 那個 commit 的 CI 沒有全過 | 還在跑就等；失敗就先修；`ci` 列是 `none` 時說出這個 repo 沒有 CI，不用等 |
 | `raised` | 預設 branch 上的版本號比裝到的高 | 這次的號碼不能比它低 |
 | `not-there` | `marketplace.json` 指定的 tag 不存在，現在沒有人裝得起來 | 先處理這一項 |
 
@@ -139,7 +141,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 2. 先不發。
 3. 先處理：`<最重要的一項>`。
 
-`ready` 有任何一列 `stop` 時不列「發布」，說明要先處理什麼；雲端 session 一定有一列，因為雲端推不了 tag。建議的選項：有 `stop` 或 `unknown`，或有 `empty`、`late`、`unmarked`、`ci`、`not-there` 之一時，建議「先處理」；其他情況建議「發布」。
+`ready` 有任何一列 `stop` 時不列「發布」，說明要先處理什麼；雲端 session 一定有一列，因為雲端推不了 tag。建議的選項：有 `stop` 或 `unknown`，或有 `empty`、`late`、`unmarked`、`ci`（`none` 不算）、`not-there` 之一，或 repo 的步驟裡有還沒做的時，建議「先處理」；其他情況建議「發布」。
 
 - **先不發**：結束。
 - **先處理**：changelog 的條目與 BREAKING 標記可以跟著發版的 commit 一起改，所以把要改的文字給人看，回到這一題。其他的用原本的 skill 做：結案用 `/idd-close`，要改程式就開 issue。做完從 Step 1 重來。
@@ -151,6 +153,7 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 3. 改 `CHANGELOG.md`：`## [Unreleased]` 留著，在它下面加 `## [<版本>] - <今天的日期>`，把條目移過去；補上人同意補的條目與 BREAKING 標記。沒有 `CHANGELOG.md` 就不建。
 4. 改 README 裡寫著這個 plugin 版本的地方。不改 `plugin.json` 與 `marketplace.json`，那是下一步的事。
 5. commit，**不推**。訊息用 `chore: prepare <plugin> <版本>`，issue 的寫法照 [`rules/commit-issue-reference.md`](../../rules/commit-issue-reference.md)。
+6. 再跑一次 `ready`，這次加上 `--prepared`。`local` 的每一列都會跟著這一版推出去，所以一列一列看：只能是這次的 commit，而且只改 changelog、README 與版本號。有別的就先給人看，他沒有同意就不往下。
 
 ### Step 5: 發布
 
@@ -159,12 +162,20 @@ if is_unattended_for "$CWD"; then echo "UNATTENDED: print the check, ask nothing
 它停下來時，先再跑一次 Step 3 的 `ready`，commit 用同一個，加上 `--prepared`（這次發版的 commit 已經在本機），看現在是哪一種：
 
 - **`main moved … after the check`**（它的訊息這時會建議 `git pull --rebase`）：不 rebase，也不重跑。新來的 commit 沒有人看過，一起推出去就是替人決定。拿掉這次的 commit，從 Step 1 重來。
-- **`… is this checkout already`**：推送其實到了，只是沒有收到回答。往 Step 6。
-- **`ok`**：什麼都還沒發布。照它停下來的訊息修好，再重跑它。修不好，或使用者決定不發了，就說什麼都還沒發布，並拿掉這次的 commit。
+- **`… has the commits of this checkout already`**：推送其實到了，只是沒有收到回答；之後別人又推了也是這一列。列出的 commit 裡有這次發版的那一個，就往 Step 6。
+- **`git ls-remote`** 或 `git fetch` 失敗：連不到 `origin`，不知道出去了沒有。什麼都不拿掉，也不重跑，連得上時再跑一次 `ready`。一直連不上就照實說「不知道有沒有發布出去」。
+- **`ok`**：什麼都還沒發布。照它停下來的訊息修好，再跑一次 `ready`，像 Step 4 第 6 項那樣看過 `local` 的每一列，才重跑它。要改的不只是 changelog、README 與版本號時，先把改動給人看，他同意才放進這一版。修不好，或使用者決定不發了，就說什麼都還沒發布，並拿掉這次的 commit。
 
 不自己推 commit 或 tag，也不為了通過而加 `--release-checked` 這類表示「看過了」的參數，除非真的照它說的看過。
 
-**拿掉這次的 commit**：先跑 `git log --oneline origin/<預設 branch>..HEAD`，確認只有這次發版的 commit，再跑 `git reset --keep origin/<預設 branch>`；改到一半的版本號一起還原。裡面有別的 commit 時不動它，列給使用者看。不拿掉的話，下一次的 `ready` 會因為它停下來。
+**拿掉這次的 commit**，照順序：
+
+1. `git log --oneline origin/<預設 branch>..HEAD`：只有這次發版的 commit 才往下。有別的就不動，列給使用者看。
+2. `git status --short`：這次改到一半、還沒有 commit 的檔案（changelog、README、`plugin.json`、`marketplace.json`），一個一個寫出名字，用 `git restore --staged --worktree -- <檔案>` 還原。別的檔案不是這次改的，不動。
+3. `git reset --keep origin/<預設 branch>`。它拒絕時什麼都沒有改，說出是哪個檔案擋住。
+4. 本機有這次的 tag 而 `git ls-remote --tags origin <tag>` 沒有印出東西時，`git tag -d <tag>`；留著的話，下一次發同一個號碼會停下來。
+
+不拿掉的話，下一次的 `ready` 會因為它停下來。
 
 ### Step 6: 確認裝到的就是這一版
 
