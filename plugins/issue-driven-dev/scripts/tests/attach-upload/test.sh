@@ -220,6 +220,20 @@ fresh; export GH_UPLOAD_RC=1; run --repo o/r --issue 10 --scrub-level warn --fil
 assert_exit "e14 upload fails: exit 1" 1 "$RC"
 assert_grep "e15 ...stderr names the asset" "upload failed: issue_10_shot.png" "$(cat "$ERR")"
 
+# the release that is made is one /releases/latest never leads to; one that is there already is left as it is (#945)
+# spectra-scenario: issue-attachments / the first attachment of a repository with a released program / how the release for attachments is created
+made() { # the releases gh was asked to create or edit, each with the options that keep it from being the latest
+  awk '$1 == "release" && ($2 == "create" || $2 == "edit") { o = $2 " " $3; for (i = 4; i <= NF; i++) if ($i ~ /^--(prerelease|latest)/) o = o " " $i; print o }' "$GH_LOG"
+}
+fresh; run --repo o/r --issue 10 --scrub-level warn --file "$SRC/shot one.png"
+assert_eq   "e24 one's own repository: created as a prerelease and not as the latest" "uploaded|create attachments --prerelease --latest=false" "$(cut -f1 "$OUT")|$(made)"
+fresh; export GH_LOGIN=someone-else; run --repo o/r --issue 10 --scrub-level warn --create-release yes --file "$SRC/shot one.png"
+assert_eq   "e25 another owner's, the person said yes: the same" "uploaded|create attachments --prerelease --latest=false" "$(cut -f1 "$OUT")|$(made)"
+fresh; run --repo o/r --issue 10 --scrub-level warn --release files --file "$SRC/shot one.png"
+assert_eq   "e26 under a configured name: the same" "uploaded|create files --prerelease --latest=false" "$(cut -f1 "$OUT")|$(made)"
+fresh; : > "$GH_STATE/release"; run --repo o/r --issue 10 --scrub-level warn --file "$SRC/shot one.png"
+assert_eq   "e27 a release that is there: neither created nor edited" "uploaded|" "$(cut -f1 "$OUT")|$(made)"
+
 echo "── (f) --public-policy skip (idd-comment, #415) ──"
 fresh; export GH_PRIVATE=true; run --repo o/r --issue 7 --scrub-level light --public-policy skip --record-file "$GH_STATE/block.md" --file "$SRC/shot one.png" --desc shot
 assert_exit "f1 private repository: exit 0" 0 "$RC"
