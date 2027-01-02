@@ -47,7 +47,7 @@ The fold SHALL be written as `<details>` and `<summary>name</summary>` on two li
 
 The function `folds` in `scripts/lib/current_status_splice.py` SHALL be the one reader of the fold. It takes the structure from the Markdown parser the plugin pins, so a tag in a code block or a code span is text, and a closing tag ends the `<details>` opened last. A fold without a blank line above its `</details>` SHALL be read all the same, since GitHub ends it there too.
 
-A quotation is copied word for word, and that comes before the rule about HTML: one that holds HTML SHALL stand below the fold, under a heading of its own. `idd-issue --from-discussion` SHALL check the quotation with that parser before it builds the body, and SHALL NOT file the issue when it cannot. An issue with such a quotation gets no Current Status from `idd-update`, like every body with HTML above it.
+A quotation is copied word for word, and that comes before the rule about HTML: one that holds HTML SHALL stand below the fold, under a heading of its own. `idd-issue --from-discussion` SHALL check the quotation, as it will stand in the body, with that parser before it builds the body, and SHALL NOT file the issue when it cannot. An issue with such a quotation gets no Current Status from `idd-update`, like every body with HTML above it.
 
 The block that `idd-diagnose` Step 3.4 adds to a Diagnosis after it was posted SHALL become the last section in the fold, above the `</details>` that closes it. A Diagnosis without this fold SHALL get the block at its end.
 
