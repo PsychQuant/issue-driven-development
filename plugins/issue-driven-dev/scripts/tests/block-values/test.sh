@@ -32,13 +32,13 @@ assert_eq "A5 a list of one" "5" "$OUT"
 
 echo "B. a placeholder that was not filled in, and an empty value"
 run issue='<N>' repo=o/r
-assert_exit "B1 issue still the placeholder → 1" 1 "$RC"
+silent "B1 issue still the placeholder → 1" 1
 assert_grep "B2 … the message names the value and says it was not filled in" "issue" "$ERR"
 assert_grep "B3 … " "not filled in" "$ERR"
 run issue=42 repo='<OWNER/REPO>'
 assert_exit "B4 repo still the placeholder → 1" 1 "$RC"
 run issue= repo=o/r
-assert_exit "B5 an empty issue number → 1" 1 "$RC"
+silent "B5 an empty issue number → 1" 1
 assert_grep "B6 … the message says it is empty" "empty" "$ERR"
 run issue=42 repo=
 assert_exit "B7 an empty repo → 1" 1 "$RC"
@@ -56,16 +56,16 @@ assert_eq "B13 every bad value gets its own line" "2" "$(printf '%s\n' "$ERR" | 
 
 echo "C. values of the wrong shape"
 for v in abc 4x '#42' -3 0 042 '4 2' '42;id' '$(id)'; do
-  run issue="$v"; assert_exit "C1 issue=$v → 1" 1 "$RC"
+  run issue="$v"; silent "C1 issue=$v → 1" 1
 done
 for v in norepo a/b/c /r o/ 'o/r x' 'o/..' 'o/.' '-o/r' '_o/r' 'o.o/r' 'o/r;id'; do
-  run repo="$v"; assert_exit "C2 repo=$v → 1" 1 "$RC"
+  run repo="$v"; silent "C2 repo=$v → 1" 1
 done
 run issues='7 x 9'
 assert_exit "C3 one bad number in a list → 1" 1 "$RC"
 assert_eq "C4 … and no number is printed (the loop must not run on part of the list)" "" "$OUT"
 run dir=relative/path
-assert_exit "C5 a relative directory → 1" 1 "$RC"
+silent "C5 a relative directory → 1" 1
 run dir="$TMP/no-such-dir"
 assert_exit "C6 a directory that is not there → 1" 1 "$RC"
 printf 'x\n' > "$TMP/file"
@@ -79,15 +79,15 @@ assert_true "C9 a long value is cut in the message (longest line: $MAXLEN)" "[ $
 echo "C′. file"
 printf 'a comment\n' > "$TMP/body.md"; : > "$TMP/empty.md"
 run file="$TMP/body.md"; assert_exit "C10 a file with content → 0" 0 "$RC"
-run file="$TMP/empty.md"; assert_exit "C11 an empty file → 1 (a body that was never written)" 1 "$RC"
+run file="$TMP/empty.md"; silent "C11 an empty file → 1 (a body that was never written)" 1
 run file="$TMP/no-such-file"; assert_exit "C12 a file that is not there → 1" 1 "$RC"
 run file="$TMP"; assert_exit "C13 a directory is not a file → 1" 1 "$RC"
 run file=body.md; assert_exit "C14 a relative path → 1" 1 "$RC"
 run file='<FILE>'; assert_exit "C15 file still the placeholder → 1" 1 "$RC"
 
 echo "C″. scrub"
-for v in enforce warn light; do run scrub="$v"; assert_exit "C16 scrub=$v → 0" 0 "$RC"; done
-for v in '<SCRUB>' '' strict Warn 'warn light'; do run scrub="$v"; assert_exit "C17 scrub=$v → 1" 1 "$RC"; done
+for v in enforce warn light; do run scrub="$v"; silent "C16 scrub=$v → 0" 0; done
+for v in '<SCRUB>' '' strict Warn 'warn light'; do run scrub="$v"; silent "C17 scrub=$v → 1" 1; done
 
 echo "C‴. pr, sha, branch, axis, mode, yesno"
 SHA=0123456789abcdef0123456789abcdef01234567
@@ -171,9 +171,9 @@ assert_eq "C25 each refused one by its place among its kind; a kind given once h
 
 echo "D. usage"
 run; assert_exit "D1 no argument → 2" 2 "$RC"
-run number=42; assert_exit "D2 a kind that is not in the list → 2" 2 "$RC"
+run number=42; silent "D2 a kind that is not in the list → 2" 2
 run 42; assert_exit "D3 an argument without = → 2" 2 "$RC"
-run issues=1 issues=2; assert_exit "D4 issues twice → 2 (the numbers of two lists could not be told apart)" 2 "$RC"
+run issues=1 issues=2; silent "D4 issues twice → 2 (the numbers of two lists could not be told apart)" 2
 run issue=1 issues=2; assert_exit "D4a issue and issues are two kinds → 0" 0 "$RC"
 run issues=1 issue=x; assert_eq "D5 a list is not printed when another value is bad" "" "$OUT"
 
