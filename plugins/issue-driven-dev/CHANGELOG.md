@@ -430,6 +430,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issues stood in a heredoc that expands, and the title in double quotes: a code span the model had not escaped was run as
   a command, and the pull request lost that part. Each of the three now has a heredoc of its own that expands nothing, on
   every path that opens or refreshes the pull request, so the model escapes nothing. Change `idd-892-pr-text-no-expansion`.
+- **After a context compaction a run can read the rules of its step again (#905).** Claude Code keeps only the beginning
+  of each skill when it compacts the context, and of the skills used first maybe nothing, so the later phases of the long
+  skills were done from memory or the whole skill was loaded again. `scripts/skill-section.py idd-all "Phase 4"` prints
+  that one section, in pages that fit into one Bash output; without a heading it prints the list of them. The seven
+  skills longer than 50,000 characters say so directly under their title, and right after a compaction a new hook names
+  the IDD skills the session used and the command. It is a reminder: nothing checks that the section was read. Outside
+  `auto` mode Claude Code can ask before the command runs, because four of the seven skills do not allow `python3`
+  (`idd-all-chain`, `idd-close`, `idd-issue`, `idd-verify`). The two SessionStart hooks together still print at most five
+  lines; for that, two lines of the commit rules became one. Change `idd-905-rules-of-long-skills-after-compaction`.
 - **A follow-up issue is filed also when the repository lacks the labels `confidence:confirmed` and `priority:P3`
   (#881).** The filing command that five skills follow (`references/ic-r011-checkpoint.md` section 1.2) and the one for a
   residue in `idd-close` always passed both, and a label that does not exist refuses the whole create; GitHub's default
