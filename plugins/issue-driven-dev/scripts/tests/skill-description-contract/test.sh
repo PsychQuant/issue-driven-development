@@ -14,7 +14,7 @@
 #   A2  the description states WHEN to reach for the skill      (`Use when`)
 #   A3  the description states WHAT FAILURE it prevents         (`防止的失敗`)
 #   A4  skills in DIAGNOSIS_DEPENDENT name the diagnosis precondition (`diagnos`)
-#   E1-E7  four skills are typed by a person, the others are hidden from the `/` menu, and no text
+#   E1-E7  five skills are typed by a person, the others are hidden from the `/` menu, and no text
 #          sends a person to `/idd-update` (#457)
 #
 # The guard asserts PRESENCE of these signals at a predictable position, NOT their
@@ -106,10 +106,10 @@ for s in "${DIAGNOSIS_DEPENDENT[@]}"; do
 done
 
 # ── #457: which skills a person types ────────────────────────────────────────
-# A person's working memory is scarce: four commands are in the `/` menu, every other skill carries
+# A person's working memory is scarce: five commands are in the `/` menu, every other skill carries
 # `user-invocable: false`, which hides it and lets Claude and other skills call it. `disable-model-invocation`
 # would stop Claude as well, so no skill has it. The list is closed, and a new skill without the line fails here.
-ENTRY_POINTS=(idd-issue idd-all idd-list idd-close)
+ENTRY_POINTS=(idd-issue idd-all idd-list idd-close idd-release)
 DOCS="$PLUGIN_ROOT/../../docs/commands.md"
 ROUTING="$PLUGIN_ROOT/references/usecase-routing.md"
 
@@ -140,14 +140,14 @@ for f in "$SKILLS_DIR"/*/SKILL.md; do
   assert_eq "E3 $n: Claude can still call it" "" "$(frontmatter_value "$f" disable-model-invocation)"
 done
 
-# The three documents that explain the commands name the same four, and no fifth.
+# The documents that explain the commands name the same five, and no sixth.
 for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/CLAUDE.md" "$ROUTING" "$DOCS"; do
-  LINE=$(grep -E '^(You type four commands|[*][*]人只打四個命令|> [*][*]哪些由人打|> [*][*]Four commands are for typing)' "$f")
+  LINE=$(grep -E '^(You type five commands|[*][*]人只打五個命令|> [*][*]哪些由人打|> [*][*]Five commands are for typing)' "$f")
   NAMED=$(printf '%s\n' "$LINE" | grep -oE '[`]/idd-[a-z-]+[`]' | sort -u | tr -d '`/' | tr '\n' ' ')
-  assert_eq "E4 $(basename "$f"): names the four entry points and no other" "idd-all idd-close idd-issue idd-list " "$NAMED"
+  assert_eq "E4 $(basename "$f"): names the five entry points and no other" "idd-all idd-close idd-issue idd-list idd-release " "$NAMED"
 done
 QUICK=$(awk '/^## Quick Start/{on=1; next} on && /^## /{exit} on' "$PLUGIN_ROOT/README.md" | grep -oE '^/idd-[a-z-]+' | sort -u | tr -d '/' | tr '\n' ' ')
-assert_eq "E5 README Quick Start: every command a person is told to type is an entry point" "idd-all idd-close idd-issue idd-list " "$QUICK"
+assert_eq "E5 README Quick Start: every command a person is told to type is an entry point" "idd-all idd-close idd-issue idd-list idd-release " "$QUICK"
 
 # spectra-scenario: skill-entry-points / The status of an issue has to be synchronised / the places that told a person to run it
 U="$SKILLS_DIR/idd-update/SKILL.md"; L="$SKILLS_DIR/idd-list/SKILL.md"; C="$SKILLS_DIR/idd-close/SKILL.md"; A="$SKILLS_DIR/idd-all/SKILL.md"
