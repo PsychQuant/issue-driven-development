@@ -154,7 +154,7 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
 
 - 分組只由使用者改：對那一組沒有選 cluster PR，就照原樣跑。
 - 沒有比對的 issue 與沒有用到的名稱照實說出來，不自己猜它會改哪些檔。`shared:` 只有一個很多人都會改的大檔時，也照實說，由使用者判斷要不要合。
-- 整批結束時，把每一組與它的 `idd-implement #A #B --pr` 再列一次：問過的列出移出這個 batch 的組，unattended 列出全部的組；direct-commit 或推不上去時不列，那裡不建議它。`/idd-all` 自己不跑這個命令；它跑的時候，每一張能不能做仍由 `idd-implement` 的 gate 判斷。
+- 整批結束時，把每一組與它的 `idd-implement #A #B --pr` 再列一次：問過的列出移出這個 batch 的組，unattended 列出全部的組；direct-commit 或推不上去時不列，那裡不建議它。旁邊也寫 `/idd-all #A #B --one-pr`（#914）：同樣是一個 PR，但從診斷一路做到合併與每一張結案，前一個命令停在開好的 PR。`/idd-all` 自己不跑這兩個命令；它們跑的時候，每一張能不能做仍由各自的 gate 判斷。
 - 單張、rest mode 與 `--in-chain` 不做這一步。
 
 > **為什麼仍值得排序（即使 sequential）**：sequential 本身永遠安全，所以排序不是為了正確性，而是為了 (a) 把 cheap/E 與 read-first/D 先清掉、(b) 把同資源的 B/C 相鄰處理便於 review、(c) 替「日後手動並行」預先把 class-A 隔離好。真正的價值在 taxonomy 作為**並行安全契約**，而非這個 sequential 外圈本身。
