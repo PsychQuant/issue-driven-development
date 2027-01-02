@@ -9,6 +9,7 @@ argument-hint: "<owner/repo> <repo-path> [--since 2026-04-01]"
 allowed-tools:
   - Bash(${CLAUDE_PLUGIN_ROOT}/bin/idd-route-wrapper.sh:*)
   - Bash(realpath:*)
+  - Bash(gh issue list:*)
   - Read
   - AskUserQuestion
 ---
@@ -56,10 +57,11 @@ STATS="$REPO_PATH/.claude/.idd/routing-stats.jsonl"
 ```
 
 1. 第一次照 `DRY_RUN='yes'` 跑，什麼都不寫。把 `backfilled`（會寫入的筆數）與三個 `skipped_` 的筆數告訴使用者，附上〈Agent 欄的意思〉的那兩點，以及這三點（見〈解析規則〉）：
-   - 除非報告用 `P1` 或 `BLOCKING`，紀錄的分數是最高的 1.0：一個 agent 有 5 筆、而且都是這樣的紀錄時，小的 `Simple` issue 的推薦上，別的 agent 最多與它同分。
+   - 除非報告用 `P1` 或 `BLOCKING`，紀錄的分數是最高的 1.0：一個 agent 有 5 筆、而且都是這樣的紀錄時，小的 `Simple` issue 的推薦上，別的 agent 最多與它同分。滿 5 筆之後，這種 issue 也不再看 global 的紀錄。codex 的回填紀錄不影響推薦：寫的是舊名稱，不在候選裡。
    - 每張 issue 讀的是最後一則看起來像 verify report 的留言（內文有 `Verify:` 就算），Closing Summary 與 PR 模式的指標留言也算，所以有些紀錄的數字不是 verify report 的。
    - 執行檔不看留言是誰寫的：公開的 repo 裡，任何帳號的留言都可能取代真的報告。
 2. `backfilled` 大於 0 才用 AskUserQuestion 問要不要寫入；問句寫出掃的 repo（`GH_REPO`）與要寫的檔案（`stats_file`）。同意就把 `DRY_RUN` 改成 `'no'`、其他值不變，再跑一次；不同意就結束。
+3. 結束碼不是 0，或指令被停掉時，把印出的訊息告訴使用者，不當成 0 筆（找不到 `gh` 時也會印 `"backfilled": 0`）。`DRY_RUN='no'` 的那一次可能已經寫入一部分；再跑時會跳過已寫的。
 
 ### 跑到時限還沒有輸出
 
@@ -67,7 +69,7 @@ v0.3.0 有一個缺陷：一張 issue 的留言加起來超過 64 KB（`gh` 印�
 
 - 停掉還在跑的那個指令，告訴使用者這個原因（也可能只是 issue 多、還沒跑完）。不要照原樣再跑一次：會停在同一個地方。
 - 繞過的方法只有一個：用 `--since` 給一個日期，比這些 issue 裡最晚關閉的那一天還晚。日期越晚，能回填的越少。
-- 這樣的 issue 可能有好幾張。執行檔讀的是 `gh issue list --repo '<owner/repo>' --state closed --limit 200 --json number,closedAt` 列出的那些，給了日期就再加 `--search 'closed:>=<日期>'`。對列出的每一張跑 `gh api 'repos/<owner/repo>/issues/<N>/comments' --paginate | wc -c`，大於 65536 的就是。選好日期之後，用那個日期的清單再核對一次。
+- 這樣的 issue 可能有好幾張。執行檔讀的是 `gh issue list --repo '<owner/repo>' --state closed --limit 200 --json number,closedAt` 列出的那些，給了日期就再加 `--search 'closed:>=<日期>'`。對列出的每一張跑 `gh api 'repos/<owner/repo>/issues/<N>/comments' --paginate | wc -c`，大於 65536 的就是。選好日期之後，用那個日期的清單再核對一次。`gh api` 也能寫入 GitHub，所以不在 `allowed-tools` 裡，每一次都可能要使用者同意。
 
 要修的是執行檔（`PsychQuant/idd-route-swift`），不要自己包一層 `gh` 把輸出變短。
 

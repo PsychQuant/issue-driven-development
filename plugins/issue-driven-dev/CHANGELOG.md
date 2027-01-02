@@ -315,8 +315,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `### Recommended Agent`, as if there were no recommendation. The block now carries the Complexity, the estimated
   lines and the signals at its start, prints what the binary answers and its exit code, and when a value is missing or
   wrong it prints which one and does not call. A meeting or a diagnosis that puts the work off gets no recommendation.
+  When the file of this plugin that reads the tier is missing, the block says that and does not blame the Complexity.
   Without `idd-route` it still prints nothing. The new `idd-route-blocks` suite runs the blocks of both plugins as they
-  are written, against the options that the pinned version has. Changes `idd-964-route-blocks` and `idd-964-fix1`.
+  are written, against the options that the pinned version has. Changes `idd-964-route-blocks`, `idd-964-fix1` and
+  `idd-964-fix2`.
 - **`/idd-all` no longer asks for a clean working tree or makes a branch for an issue that is already diagnosed as a
   meeting (#662).** In PR mode it stopped at uncommitted changes, or on another branch, before it had read the type. It
   now reads the latest trusted Diagnosis first and leaves the tree and its branch alone when that says meeting, to the end

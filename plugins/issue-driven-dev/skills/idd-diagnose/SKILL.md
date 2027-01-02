@@ -861,7 +861,9 @@ if command -v idd-route &>/dev/null; then
   [ "$TIER" != SDD-warranted ] || TIER=Spectra
   SIGNALS=$(printf '%s\n' "$SIGNALS" | sed 's/ *, */,/g')
 
-  if [ -z "$TIER" ]; then
+  if [ ! -r "${CLAUDE_PLUGIN_ROOT}/scripts/lib/actionability.sh" ]; then
+    echo "→ idd-route recommend: not called: scripts/lib/actionability.sh of this plugin cannot be read"
+  elif [ -z "$TIER" ]; then
     echo "→ idd-route recommend: not called: COMPLEXITY gives no tier (Simple, Plan or Spectra)"
   elif ! [[ "$SCOPE_LOC" =~ ^[0-9]+$ ]]; then
     echo "→ idd-route recommend: not called: SCOPE_LOC is not a whole number"
@@ -889,6 +891,7 @@ The block ends with one line, `→ idd-route recommend: …`:
 - `exit 0`: append the section below to the diagnosis comment, from the JSON above that line.
 - `exit 3`: the same without the line `**Expected**`: the static rules have no recorded rounds to expect anything from.
 - `not called: …` because the diagnosis itself has no tier (a meeting) or puts the work off (`Simple when triggered`): no section, and do not change the Complexity. Go on with the diagnosis.
+- `not called: … cannot be read`: the installation of this plugin is incomplete, and the values are not the reason: no section, and do not change the Complexity. Tell the user the line, and go on with the diagnosis.
 - `not called: …` for another reason: a value was not filled in or has the wrong shape. Correct the one it names and run the block again.
 - any other exit: no section. Tell the user the message above the line, and go on with the diagnosis.
 
