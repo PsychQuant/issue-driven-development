@@ -187,6 +187,8 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 - **WHEN** each pipeline reaches its PR step
 - **THEN** two independent PRs are opened, one per issue, with no merge-back into a shared branch
 
+No executable check: a convention for the sessions that run the pipelines; no program sees both of them.
+
 ---
 ### Requirement: Every working folder of a repository can be listed
 

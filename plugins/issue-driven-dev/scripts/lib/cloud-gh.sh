@@ -17,7 +17,7 @@
 # is not in this list, a flag that is not in its line included) goes to the real `gh`, whose 403 says what is blocked:
 # nothing is answered by a guess.
 #
-# --search: only the text `in:body "#N"` is known. The search API is blocked, so the list is read without it, newest
+# --search: only the text `in:body "#N"` is known. `gh`'s own search is GraphQL, so the list is read without it, newest
 # first, up to --limit, and a caller that asks for a body that names #N gets the whole list to choose from. That is
 # what the callers do anyway: for them the search is a coarse filter in front of an exact one of their own.
 # `viewerDidAuthor` of a comment is added when the login of the session can be read, and left out otherwise.

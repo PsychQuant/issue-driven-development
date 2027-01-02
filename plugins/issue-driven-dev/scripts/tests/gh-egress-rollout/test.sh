@@ -99,8 +99,8 @@ assert_output_grep "ic-r011 §4.2: a follow-up that was not filed leaves an audi
 # The wrapper has to accept the verb the procedure now names.
 assert_output_grep "gh-egress.sh documents the create verb" "gh-egress.sh <create|" "$PLUGIN_ROOT/scripts/gh-egress.sh"
 
-# ── #427: the four writes #226 never reached ──
-# spec-example: gh-egress-call-sites / the four writes that went around the wrapper
+# ── #427: the writes #226 never reached ──
+# spec-example: gh-egress-call-sites / the writes that went around the wrapper
 for sk in idd-plan idd-clarify; do
   assert_output_grep "$sk: routes egress via gh-egress.sh (#427)" "gh-egress.sh" "$SK/$sk/SKILL.md"
   assert_output_grep "$sk: carries a scrub attestation (#427)"    "--scrub-attested" "$SK/$sk/SKILL.md"
@@ -198,8 +198,8 @@ assert_eq "fixture: the twenty raw writes and no other line" \
 python3 "$SCAN" --root "$FX/nowhere" >/dev/null 2>&1; assert_eq "a root with no skills directory is a usage error (exit 2)" 2 $?
 python3 "$SCAN" --bogus >/dev/null 2>&1; assert_eq "an unknown argument is a usage error (exit 2)" 2 $?
 
-# ── #427: two blocks, run as written ──
-# spec-example: gh-egress-call-sites / what the two audit blocks do with a failed read and a failed write
+# ── #427: the audit block, run as written ──
+# spec-example: gh-egress-call-sites / what the audit block does with a failed read and a failed write
 fence_after() { # file, text of a heading: the first bash block below it
   awk -v h="$2" 'index($0, h) && !on { on = 1; next } on && /^```bash/ { f = 1; next } f && /^```/ { exit } f { print }' "$1"
 }

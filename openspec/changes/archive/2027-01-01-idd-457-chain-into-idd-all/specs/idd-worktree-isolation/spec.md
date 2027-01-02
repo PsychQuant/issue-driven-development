@@ -10,6 +10,8 @@ Parallel IDD pipelines SHALL converge as N independent feature branches producin
 - **WHEN** each pipeline reaches its PR step
 - **THEN** two independent PRs are opened, one per issue, with no merge-back into a shared branch
 
+No executable check: a convention for the sessions that run the pipelines; no program sees both of them.
+
 ### Requirement: A linked worktree is offered only for work the spec preflight does not stop
 
 `scripts/spec-change.py preflight` answers `linked-worktree` and stops in a git linked worktree, after it has answered `third-party` for an account that cannot write to the repository and `declined` for a repository whose configuration says `"spec": "none"`. The texts of the plugin SHALL therefore offer a linked worktree from `idd-worktree.sh` for exactly three kinds of work, and SHALL NOT add a fourth by likeness: (1) a repository the account cannot write to; (2) a repository whose owner keeps no specs; (3) work that runs none of `idd-implement`, `idd-plan` and `idd-all`. `references/worktree-isolation.md` SHALL hold this list in one section, and SHALL point at it before its description of the `idd-worktree.sh` helper and in its multi-window usage pattern.

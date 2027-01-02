@@ -114,7 +114,7 @@ idd config / state / attachments 統一搬到 `.claude/.idd/`:
       └── issue-NNN/     # 新功能
 ```
 
-**Backward compat**:walk-up 同時找新舊路徑,新路徑優先;偵測到 legacy 印 migration hint。Migration 命令見 [`references/config-protocol.md`](references/config-protocol.md#migration)。
+**Backward compat**:walk-up 同時找新舊路徑,新路徑優先;偵測到 legacy 印 migration hint(git 追蹤的舊檔除外,#960)。Migration 命令見 [`references/config-protocol.md`](references/config-protocol.md#migration)。
 
 ## Tagging Collaborators（v2.32.0+）
 
@@ -521,8 +521,8 @@ IDD 不是把 TDD + SDD + issue tracking 拼在一起的 combo —
 
 ## Development
 
-- Update after changes: `/plugin-tools:plugin-update issue-driven-dev`
-- Health check: `/plugin-tools:plugin-health`
+- Release a version: the commands are in the README of the repository, 〈發布新版〉. Merged changes reach users only then (#998)
+- Health check: `/harness-devtools:plugin-health`
 - 發 plugin 新版之前跑 `bash scripts/release-idd-binary.sh check`（#896）：`swift/` 改過而還沒有對應的執行檔時以 1 結束，先照該程式開頭的步驟發執行檔
 - Swift 程式（`swift/`）的規則：外來文字一律經 `IDDText`，相依套件用確切版本，不得以 69 結束；每搬一支 helper，它的正規式要進 `make_python_text.py` 的表，並通過 `scripts/port-parity.sh`
 

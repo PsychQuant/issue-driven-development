@@ -32,7 +32,6 @@ allowed-tools:
 > | Step 1.6 的第 2 類、Step 6.3 | clone 可能比合併舊：判定「檔案不存在」或「過時」之前，先用 `git show FETCH_HEAD:<path>` 看 origin 的版本。Step 6.3 只檢查，不 commit（沒有 push 的 commit 會跟著 container 消失）：過時的檔案照「過時但無法自動判定」那一列，在 closing summary 追加 `### Doc-sync 檢查` 並列在完成回報 |
 > | Step 6.5 | 偵測照跑；接下來不詢問、不接發佈的 skill（雲端沒有它們，也不能 push tag），直接取 `skip — I'll sync manually later`，要在本機跑的指令寫進 `### Distribution Sync` 並列在完成回報 |
 > | Step 6.7、6.8 | 照跑；它們只看得到這個 container，本機的 worktree、clone 與 tree-lock 要在本機清：Step 4.5 那一列的那一行已寫進摘要，完成回報也提一句 |
-> | Reopen | 開頭先跑同一支 `cloud-close-prep.sh`；第 2 步的 `/idd-comment` 還不支援雲端，改用 `gh-egress.sh comment` 貼同一段 `Reopen：…` |
 
 ## 核心原則
 
@@ -1814,7 +1813,7 @@ A repository that holds its own `.claude-plugin/marketplace.json` and its plugin
 This turns a question into a silent skip, so it happens only on positive evidence. All six conditions hold, or nothing is narrowed and the candidates are the ones without `--issue`. The list is closed; a case that resembles one of these does not narrow:
 
 1. `$NUMBER` is a number.
-2. The `marketplace.json` that lists the candidates is the repository's own, and every candidate is a path entry. A marketplace above the repository and a `github`, `url` or `git-subdir` entry are not a host.
+2. The `marketplace.json` that lists the candidates is the repository's own, and the directory of every candidate in the repository is known: a path entry, or a `git-subdir` of this repository whose `path` is a directory in it with files that git tracks, whatever `ref` or `sha` it names (#998). A marketplace above the repository and a `github` or `url` entry are not a host.
 3. `$REPO_ROOT` is the top of a git working tree.
 4. The issue's change was found: a merged pull request that declares the issue and whose file list was read whole (#816), or the commit lookup of Step 1.6 (bounded, #348: `git log -E --grep` with the pattern of `scripts/issue-ref.py`) finds at least one commit. Nothing found, or git failing, is not evidence that nothing was touched.
 5. What was found changed at least one file.
@@ -1864,11 +1863,11 @@ When `DISTRIBUTION_TYPE` is plugin/MCP/CLI/mixed, the agent **first** composes t
 # Compose chain command(s) — referenced as $CHAIN_DESC in AskUserQuestion below.
 # For mixed types, this is two skills with explicit ordering (D3 v1).
 case "$DISTRIBUTION_TYPE" in
-  plugin)       CHAIN_DESC="/plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  mcp)          CHAIN_DESC="/mcp-tools:mcp-deploy" ;;
-  cli)          CHAIN_DESC="/cli-tools:cli-deploy" ;;
-  plugin+mcp)   CHAIN_DESC="/mcp-tools:mcp-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
-  plugin+cli)   CHAIN_DESC="/cli-tools:cli-deploy → /plugin-tools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin)       CHAIN_DESC="/harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  mcp)          CHAIN_DESC="/harness-devtools:mcp-deploy" ;;
+  cli)          CHAIN_DESC="/harness-devtools:cli-deploy" ;;
+  plugin+mcp)   CHAIN_DESC="/harness-devtools:mcp-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
+  plugin+cli)   CHAIN_DESC="/harness-devtools:cli-deploy → /harness-devtools:plugin-update ${PLUGIN_NAME}" ;;
 esac
 ```
 
@@ -1887,11 +1886,11 @@ Per #45 Plan tier D3 + #66 audit dependency: until `plugin-update` Phase 1.5 cas
 
 | `DISTRIBUTION_TYPE` | Sync skill(s) to invoke (in order) |
 |---------------------|-----------------------------------|
-| `plugin` | `/plugin-tools:plugin-update <plugin-name>` |
-| `mcp` | `/mcp-tools:mcp-deploy` |
-| `cli` | `/cli-tools:cli-deploy` |
-| `plugin+mcp` | `/mcp-tools:mcp-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
-| `plugin+cli` | `/cli-tools:cli-deploy` → then `/plugin-tools:plugin-update <plugin-name>` |
+| `plugin` | `/harness-devtools:plugin-update <plugin-name>` |
+| `mcp` | `/harness-devtools:mcp-deploy` |
+| `cli` | `/harness-devtools:cli-deploy` |
+| `plugin+mcp` | `/harness-devtools:mcp-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
+| `plugin+cli` | `/harness-devtools:cli-deploy` → then `/harness-devtools:plugin-update <plugin-name>` |
 
 **Plugin name resolution**: `<plugin-name>` is the `name` field of the matched `marketplace.json` `plugins[]` entry, as `scripts/marketplace-members.py` prints it (`references/distribution-detection.md`).
 
@@ -2099,6 +2098,7 @@ close 的**對偶操作**。適用情境：issue 已依正常流程結案（含�
 ```bash
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-gh.sh"   # #779: in a cloud session `gh` answers over REST; elsewhere this changes nothing
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" --repo <owner/repo> || exit 1   # silent outside a cloud session
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-post-prep.sh" --repo <owner/repo> --for idd-comment || exit 1   # #958: before the reopen, so that the reason can be posted after it
 gh issue reopen <N> --repo <owner/repo>
 /idd-comment #<N> --type note --body "Reopen：<為何重啟，一句話 — 例：前次結案理由 X 已不成立 / 排程到期>"
 ```

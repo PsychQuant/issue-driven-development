@@ -130,6 +130,7 @@ export STUB_DIR="$WORK"
 PATH="$WORK/bin:$PATH"; export PATH
 
 rm -f "$WORK/gh_args"
+# spectra-scenario: correction-archive / Path traversal refused
 run_in "$REPO" d1 restore ../../etc/passwd --repo o/r
 assert_exit "path-traversal backup id → exit 2" 2 "$RC"
 refute "gh is not called for an invalid id" test -e "$WORK/gh_args"

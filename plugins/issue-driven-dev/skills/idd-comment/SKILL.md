@@ -19,6 +19,21 @@ allowed-tools:
 
 快速記錄決策、外部 context、未決問題到 issue，不用走完整 diagnose/implement phase。
 
+> **Cloud session（#416）**：在 Claude Code 雲端 session（`CLAUDE_CODE_REMOTE=true`）裡，GitHub GraphQL 被封鎖；本 skill 的 bash 區塊只用 REST，照原文執行，**不要**自己改寫。對照與原因見 [`references/claude-code-remote-tools.md`](../../references/claude-code-remote-tools.md)。
+>
+> 不需要另外準備，也不需要換指令（#958）：Step 0.3 的區塊會裝好留言檢查要用的套件、讀出隱私等級。雲端只有下表的不同，封閉列舉，不得依性質相似類推：
+>
+> | 步驟 | 雲端 session |
+> |---|---|
+> | Step 0.3 | 有 `security` hold、讀不到 repo、套件裝不起來：印 `idd-comment stopped: …`，停下、不貼 |
+> | Step 2.5、Step 4 的 @ 名單 | 讀 `repos/R/assignees`（`collaborators` 被擋）。名單只有 login，沒有姓名：用姓名找不到人時，請使用者給 login，不猜；給的 login 也要在名單裡。名單讀不到時不貼帶 @ 的留言 |
+> | Step 2.7 | 附件不上傳：`$RECORD_FILE` 裡是檔名、大小、SHA-256，照樣原樣放進留言。回報說明檔案沒有留在 issue 上，要留請在本機附上。設定或 `--no-upload` 讓檔案只存本機時（#420），檔案跟著 container 消失，要在那之前另外存 |
+> | Step 4 | 這個 session 有 hold、或隱私比對命中時，`gh-egress.sh` 拒絕（exit 17、16，#778）：把全文給人看，他同意後把**當時印出的**摘要值填進 `COMMENT_SHOWN`，用同一個檔再跑一次。`security` hold 與 credential 一律不貼 |
+> | errata | 「切到另一個 GitHub 帳號再跑」在這裡做不到：請使用者用那個帳號回本機跑 |
+> | reply 的 R2 | 新的 clone 可能只有一段歷史：先跑 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-close-prep.sh" history`。以 3 結束時，找不到 commit 寫「沒有檢查」，不寫「沒有處理」 |
+> | Step 7 | bookmark 只在這個 container 裡：請使用者把印出的 resume prompt 存下來 |
+> | 要問使用者的地方 | 沒有回答等於沒有同意：不貼 |
+
 ## 核心原則
 
 > 使用者的決定、外部 context、未決問題，都應該**留在 issue 裡**，不是 chat history。Comment 是 audit trail。
@@ -79,6 +94,7 @@ idd-issue source.docx       # auto-trigger when source contains ≥2 findings
 
 ```
 TaskCreate(name="parse_args", description="Parse #NNN + --type + --body / --quote / --source / --target / --target-comment / --correction-file / --deadline / --mention / --no-upload / --resume-spectra 等 options")
+TaskCreate(name="prepare_cloud_session", description="Step 0.3（#958）：跑 cloud-post-prep.sh。雲端 session 裡裝好留言檢查的套件並印出 SCRUB=；本機什麼都不印；非零結束就停下，不貼")
 TaskCreate(name="detect_spectra_context", description="Step 0.7: 偵測是否從 spectra-discuss 中斷進來（--resume-spectra flag / --source 含 spectra-discuss / .claude/.idd/state/bridge.json 的 active_spectra_session（legacy fallback: .claude/state/idd-bridge.json）；repo 裡有開著的 change 不算 — 詳見 rules/spectra-bridge.md")
 TaskCreate(name="validate_type_requirements", description="依 type 檢查必填欄位（decision 要 quote、note 要 source、link 要 target、errata 要 target-comment）")
 TaskCreate(name="route_errata", description="（errata 專屬）validate-target --correct 解析 target comment 作者：你自己 → 委派 /idd-edit --correct（更正內容取自 --correction-file）、不 post；其他作者（含 OWNER 與 bot）與 verify 報告（#538）→ 只 post errata comment（Template: errata）")
@@ -103,6 +119,18 @@ TaskCreate(name="spectra_bridge_resume", description="Step 7: 若 SPECTRA_BRIDGE
 **v2.32.0 新增**：`detect_spectra_context` / `resolve_mentions` / `verify_mentions` / `spectra_bridge_resume` 四個 task 對應兩個新規則 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 與 [`rules/spectra-bridge.md`](../../rules/spectra-bridge.md)。違反這兩個規則 = skill bug。
 
 ---
+
+### Step 0.3: 雲端 session 的準備（#958）
+
+知道 repo 之後、做別的事之前跑一次。本機什麼都不印，直接往下走。
+
+```bash
+GITHUB_REPO='<OWNER/REPO>'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/cloud-post-prep.sh" --repo "$GITHUB_REPO" --for idd-comment || exit 1   # silent outside a cloud session
+```
+
+非零結束就停下，把最後一行告訴使用者，不貼任何東西。印出的 `SCRUB=` 就是這個 repo 的隱私等級（Step 2.7、Step 4 的 `<SCRUB>`），雲端不必再查；自審後認為要更嚴，可以填更嚴的。
 
 ### Step 0.7: Detect Spectra Context（v2.32.0+）
 
@@ -193,7 +221,7 @@ Options (視 type 而定)：
 若使用 `--mention` flag 或 body / quote / source 含 `@xxx`，**必須**遵循 [`rules/tagging-collaborators.md`](../../rules/tagging-collaborators.md) 的 5 步協定：
 
 1. **Detect intent** — flag 或自然語言（"tag X" / "ping X" / "通知 X"）
-2. **Fetch real list** — `gh api repos/$OWNER/$REPO/collaborators` + （若 org repo）`gh api orgs/$OWNER/members`
+2. **Fetch real list** — `gh api repos/$OWNER/$REPO/collaborators` + （若 org repo）`gh api orgs/$OWNER/members`；雲端 session 只讀 `repos/$OWNER/$REPO/assignees`（#958）
 3. **Resolve** — fuzzy match against login + name field；唯一匹配直接用，否則 AskUserQuestion
 4. **AskUserQuestion fallback** — 0 或 2+ 匹配時必選；options 用實際 collaborator list
 5. **Verify** — post 前 grep `@\w+` token 全部 cross-check 已驗證 set；未驗證 token = abort
@@ -202,7 +230,9 @@ Options (視 type 而定)：
 # Step 2 — 抓清單，印出 login 與 name。區塊自己帶值（#414）：換成這次的 repo，保留單引號
 GITHUB_REPO='<OWNER/REPO>'
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" repo="$GITHUB_REPO" || exit 1
-gh api "repos/$GITHUB_REPO/collaborators" --paginate --jq 'map("\(.login)\t\(.name // "")") | .[]'
+MENTION_LIST=collaborators
+. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_is_cloud_session && MENTION_LIST=assignees   # #958: a cloud session cannot read the other one
+gh api "repos/$GITHUB_REPO/$MENTION_LIST" --paginate --jq 'map("\(.login)\t\(.name // "")") | .[]'
 ```
 
 **禁止**：從訓練記憶、聊天歷史、git log 推測 @handle。API 失敗 = 取消 tagging（post comment 但不含 mention，並告訴使用者）。
@@ -365,7 +395,7 @@ IDD_CALLER=idd-comment-errata \
 | 0 | 已就地更正 | 回報「已更正」與 backup id，不貼任何 comment |
 | 9 | 使用者在預覽時拒絕，或預覽後沒有寫入（沒有完成 apply，也沒有 discard） | 照 idd-edit 的 report 回報（拒絕或沒有寫入），不貼、不改 |
 | 7 | 已寫入，但讀回失敗或內容不符 | 回報「已寫入但無法確認，請手動檢查該 comment」，**不貼 errata**（更正其實已經寫進去，貼「未成功」會留下一句錯的話） |
-| 4 | 更正被拒絕，或寫入失敗 | **改貼 errata**：照下方「其他作者」的路徑，以 `--correction-file` 的內容摘要寫成 errata 說明貼出，並在說明中註明「就地更正未成功：<idd-edit 的拒絕原因>」——錯的原文至少有一則指向正確內容的更正。**例外**：idd-edit 的 report 寫 `REFUSED(egress)` 時不摘要更正內容（那是 egress 擋下的文字，轉述等於繞過它），只說明「更正被 egress 擋下」並請使用者處理（#351 verify 第 7 輪） |
+| 4 | 更正被拒絕，或寫入失敗 | **改貼 errata**：照下方「其他作者」的路徑，以 `--correction-file` 的內容摘要寫成 errata 說明貼出，並在說明中註明「就地更正未成功：<idd-edit 的拒絕原因>」——錯的原文至少有一則指向正確內容的更正。**例外**：idd-edit 的 report 寫 `REFUSED(egress)` 時不摘要更正內容（那是 egress 擋下的文字，轉述等於繞過它），只說明「更正被 egress 擋下」並請使用者處理（#351 verify 第 7 輪）。report 寫 `REFUSED(unattended)` 時（雲端 session 沒有人在場，而這個更正要先問，#958）不貼，只回報：errata 一樣要先問 |
 | 2、3、5（或其他非 0） | 參數有誤，或 `--correction-file` 讀不到、被路徑閘門擋下 | **不貼、也不讀那個檔案**：回報參數錯誤，請使用者修正後重跑。被 #155 路徑閘門擋下的檔案，不能改由 Read 讀出、摘要後公開（#351 verify 第 6 輪） |
 
 **其他作者 → 只 post errata comment**：不呼叫 idd-edit、target comment 不動，也不提示 `--override-user-content`（協作者的 comment 屬 verbatim-preserve，`--correct` 沒有 override）。`--body` 是 errata 說明；這條路徑不讀 `--correction-file`（它只給你自己的 comment 用，路徑檢查在 idd-edit 裡）。若那則 comment 是你用另一個 GitHub 帳號寫的，切到那個帳號（`gh auth switch`）再跑一次，就會走就地更正：
@@ -521,6 +551,9 @@ Post 前最後一道防線，與送出寫在 Step 4 的**同一個區塊**（#41
 
 ```bash
 NUMBER='<N>'; GITHUB_REPO='<OWNER/REPO>'; SCRUB_LEVEL='<SCRUB>'; BODY_FILE='<FILE>'
+# 雲端 session（#778）：exit 16（隱私比對命中）或 17（這個 session 的文字要先給人看）時還沒有貼出，gh-egress.sh 會印出這份文字的摘要值。
+# 把整個檔的內容給人看；他同意之後，把**印出的那個值照字面**填進下一行、用同一個檔再跑一次。文字變了就要重新給人看：不要自己算。
+COMMENT_SHOWN=''
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/block-values.py" issue="$NUMBER" repo="$GITHUB_REPO" scrub="$SCRUB_LEVEL" file="$BODY_FILE" || exit 1
 OWNER=${GITHUB_REPO%%/*}; REPO=${GITHUB_REPO#*/}
 # Same scratch dir as `rules/tagging-collaborators.md`, and created the same
@@ -573,7 +606,10 @@ if [ -n "$MENTIONS" ]; then
   # Without the brackets `--jq` emits a stream of objects and every mention is refused (jq rc=5);
   # without `--paginate`, collaborator 31 onward is refused as unverified.
   # Every page or none (PR #854): a read that fails after some pages leaves a list that looks valid and is not whole.
-  gh api repos/$OWNER/$REPO/collaborators --paginate --jq '[.[] | {login, name}]' > "$TAG_DIR/collaborator-pages.json" || {
+  # #958: a cloud session cannot read the collaborators; the people an issue can be assigned to are its list.
+  MENTION_LIST=collaborators
+  . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_is_cloud_session && MENTION_LIST=assignees
+  gh api repos/$OWNER/$REPO/$MENTION_LIST --paginate --jq '[.[] | {login, name}]' > "$TAG_DIR/collaborator-pages.json" || {
     echo "✗ the collaborator list could not be read in full — a mention cannot be verified; refusing to post" >&2; exit 1; }
   jq -s 'add // []' "$TAG_DIR/collaborator-pages.json" > "$TAG_DIR/collaborators.json" || {
     echo "✗ the collaborator list could not be read — refusing to post" >&2; exit 1; }
@@ -606,7 +642,7 @@ COMMENT_FILE="$TAG_DIR/comment-body.md"
 #   [ "$SCRUB_LEVEL" = light ] && SCRUB_LEVEL=warn   # max(repo tier, warn)；enforce 維持 enforce
 # —— SKILL 端是主 gate（wrapper net item 4 只是 light 的機械兜底）。
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/gh-egress.sh" comment "$NUMBER" --repo "$GITHUB_REPO" --body-file "$COMMENT_FILE" \
-  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"}
+  --scrub-attested "$SCRUB_LEVEL" ${MENTION_ATTESTED:+--mention-attested="$MENTION_ATTESTED"} ${COMMENT_SHOWN:+--shown="$COMMENT_SHOWN"}
 # 清理由上面的 trap 負責：這次呼叫結束時刪掉 TAG_DIR。
 ```
 
@@ -671,6 +707,9 @@ cat > .claude/.idd/state/bridge.json <<EOF
   "next_step_hint": "/spectra-discuss 接續 #$NUMBER 的討論..."
 }
 EOF
+if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then   # #958
+  echo "ℹ Cloud session: this bookmark goes away with the container. Keep the resume prompt below."
+fi
 fi
 # <<< spectra-bookmark
 ```

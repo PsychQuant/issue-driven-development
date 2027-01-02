@@ -81,6 +81,11 @@ call (no extra round-trip):
 | **WARN** | own + `isPrivate=false` (you have write access, repo is public) | **flag** — print a one-line concern, default **proceed** without blocking |
 | **LIGHT** | `isPrivate=true` | do **not** block ordinary identifiers; still honor the CLAUDE.md "raw third-party verbatim content does not go to remote" rule |
 
+In a Claude Code cloud session `gh repo view` is GraphQL and blocked; its 403 is not an answer about the repository. The
+same fields come from `scripts/lib/gh-rest.sh repo-view --repo R --json viewerPermission,isPrivate` (#958).
+`idd-edit-helper.py scrub-tier OWNER/REPO` prints the level in either place, and a permission that cannot be read is
+still ENFORCE.
+
 Adding `isPrivate` resolves the residue flagged at
 `add-third-party-clone-setup/design.md:145` — push-permission alone was a proxy
 that conflated own-public with own-private; the gate can now give them different
@@ -169,7 +174,7 @@ Every IDD egress skill (`idd-issue`, `idd-comment`, `idd-edit`, `idd-diagnose`,
    `privacy_scrub_gate` task) so the self-review is a tracked, non-silent step.
 2. **Resolve the strictness level once** from repo visibility (§classification),
    reusing the `gh repo view --json isFork,parent,viewerPermission,isPrivate`
-   fold-in.
+   fold-in (in a cloud session `gh-rest.sh repo-view`, see above).
 3. **Run the LLM semantic self-review** on the drafted body before dispatch; at
    ENFORCE, block-with-diff and get user confirmation; at WARN, flag + proceed.
 4. **Route every `gh issue create/comment/edit` through

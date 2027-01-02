@@ -21,6 +21,9 @@
 #   migrate-idd-config.sh --scan [root ...]     # report only, no writes (default)
 #   migrate-idd-config.sh --apply [root ...]    # move + leave a pointer behind
 #
+# A legacy file that git tracks is left where it is (#960): it is there on purpose, for a clone or a cloud session that has
+# nothing but what is in git, and a commit of the current path makes idd-ci-gate.sh exit 4. To move one, do it by hand.
+#
 # Defaults to scanning ~/Developer if no root is given.
 # ALWAYS exits 0 on scan; --apply exits non-zero only if a move failed.
 
@@ -104,6 +107,15 @@ for root in "${ROOTS[@]}"; do
       continue
     fi
 
+    # The scanned tree is not trusted: no program its git configuration names runs, and no planted bare repository answers.
+    # The caller's GIT_DIR and the like would answer for another repository.
+    if (cd "$dir" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -c safe.bareRepository=explicit \
+          -c core.fsmonitor=false ls-files --error-unmatch -- "$LEGACY_NAME") > /dev/null 2>&1; then
+      echo "  = tracked by git, stays at the old path (left alone, #960): $repo"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
     if [ "$MODE" = "scan" ]; then
       echo "  → would migrate: $repo"
       continue
@@ -181,6 +193,6 @@ if [ "$MODE" = "scan" ]; then
   echo "(scan only — re-run with --apply to migrate)"
   exit 0
 fi
-echo "migrated: $migrated   left alone (both present): $skipped   failed: $failed"
+echo "migrated: $migrated   left alone (both present, or tracked by git): $skipped   failed: $failed"
 [ "$failed" -eq 0 ] || exit 1
 exit 0

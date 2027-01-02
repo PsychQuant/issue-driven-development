@@ -76,6 +76,10 @@ repo; legacy "$MARKCMD"; cfg '{"github_repo":"o/r"}'; run; expect "old config be
 grep -q 'issue-driven-dev.local.json' "$W/err" && ok || bad "old beside new: the old file is not named"
 grep -q 'migrate-idd-config.sh' "$W/err" && bad "old beside new: the tool is offered although it would leave both files alone" || ok
 grep -q 'by hand' "$W/err" && ok || bad "old beside new: the message does not say to copy by hand"
+# an old file that git tracks: the tool leaves it where it is (#960), so the message says to copy by hand
+repo; printf '' > "$R/.gitignore"; legacy "$MARKCMD"; ci legacy; run; expect "tracked old config" 3 not-configured; notrun "tracked old config"
+grep -q 'migrate-idd-config.sh' "$W/err" && bad "tracked old config: the tool is offered although it would leave the file" || ok
+grep -q 'copy the whole file to .claude/.idd/local.json by hand' "$W/err" && ok || bad "tracked old config: the message does not say to copy by hand"
 # a new config with its own command is not disturbed by the old one
 repo; legacy '{"ci":{"command":"false"}}'; cfg '{"ci":{"command":"true"}}'; run; expect "new config wins" 0 pass
 

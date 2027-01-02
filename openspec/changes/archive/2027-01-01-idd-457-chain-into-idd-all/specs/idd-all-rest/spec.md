@@ -81,9 +81,9 @@ Which pull requests a run takes over SHALL be decided by `rest-queue.py`, in asc
 8. GitHub says of every commit it would bring in that this account is its author, and its committer or GitHub itself (`web-flow`). A commit GitHub names no account for is another person's.
 9. Nothing that can be seen now would stop the close stage later: every commit names the issue or brings nothing of its own, none has a close keyword next to an issue reference, `.github/workflows` and `.github/actions` are not changed, no workflow publishes on a push to the default branch, that branch has no merge queue, and `pr-check` does not ask a person (a CODEOWNERS file, an account mentioned in the title or the text, a close keyword there). The functions are those of `close-stage.py`.
 10. GitHub says that it can be merged without a conflict, asked again a few times while GitHub has not worked it out.
-11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. A pull request that the Current Status of the issue names (E7) is another one, unless the author of the issue cannot write to the repository. The check is asked to read up to 1000 pull requests of each of its two lists; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
+11. The existing-work check answers `resume` for the issue and finds no other pull request and no other branch. A pull request that the Current Status of the issue names (E7) is another one, unless the author of the issue cannot write to the repository. The check is asked to read up to 1000 open and up to 1000 merged pull requests; when a list is longer and the rest of it could hold work on the issue, the pull request is left for a person with that reason.
 12. Its branch on `origin` is at the commit the list named.
-13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch, holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it, in the main working tree or where `idd-clone.py create --dir` recorded it (`idd-clone-places`); no clone of the issue is recorded that is not at its place now, because it may have been moved with commits that are nowhere else; and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. When the record of those clones cannot be read, the pull request is left for a person. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
+13. In the repository at `--cwd` nothing says that someone works on the issue: no working tree has a branch of the issue checked out; no local branch of the issue, and no commit of it on another local `idd/` branch or on the local default branch (as `next` reads them), holds a commit that the pull request does not have; nothing is at the place of the directory of the issue, or of a clone `idd-implement` made for it in the main working tree; the record of the clones made with `idd-clone.py create --dir` (`idd-clone-places`) names no place for the issue, whether or not the folder is there now, and can be read (the reason names the command that settles it: the cleanup of a clone that is there, the one that forgets the place of a clone that is not); and no record of an `/idd-all` run of the issue is there that is less than 24 hours old and has no result. A run on another machine is not seen; there the merge at the verified commit only, and a push that never overwrites a commit, protect its work.
 14. No record says that its head commit failed its CI: such a commit is run again only when a person asks for it (#517), and nobody asked here. The records are: in the state folder of each working tree of the repository at `--cwd`, the failures in the run state of the issue, its result when it names this commit as one that failed (`ci_failed_commit`) or names none and says that a person has to ask (`rerun` is `person`), and what the CI gate stored for this commit; and the newest trusted comment on the issue that opens with `## Local CI:` and names this commit, when it says anything but `pass`. A record that is there and cannot be read holds the pull request back.
 
 The title of a pull request leaves the merge to a person when it holds `WIP`, `DNM`, `do not merge` or `don't merge` as words of their own, or `Draft` or `Hold` as a tag: in brackets, or at the beginning with a colon after it (or alone). Letter case, full-width punctuation and the form of the apostrophe do not count. The list is closed (`scripts/lib/openpr.py`).
@@ -94,7 +94,7 @@ Rule 1 as to the branch and the base, rules 2, 3, 7, 8 and 14, rule 6 as to who 
 
 `next` SHALL write every other open pull request into the run state with the reason a person is needed as soon as it is known, print it on standard error, and go on: it does not stop the run, and its issue is recorded as existing work when its turn comes. A later `next` of the run SHALL NOT judge such a pull request again and SHALL make no read for it, unless the list of the open pull requests says that it has another head commit or was updated since; `start` names it with that reason. A pull request that this run took over is not taken over again. When none is left to take over, this part of the run is over for good: a pull request opened later is not looked at, and the first other issue is handed out in a clone of the default branch as `origin` has it then, with every pull request merged before.
 
-The list of the open pull requests SHALL be read page by page to its end. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check, which is every entry of its `errors` that is not in its `limits`, is such an answer; the limits are not.
+The list of the open pull requests SHALL be read page by page to its end. When it holds 1000 or more, `start` SHALL begin no new run, with code 3 and a reason that says so (#955): the existing-work check reads up to 1000, one it does not read could be for any issue, and every issue would be recorded as tried without being run. A run that began before SHALL be taken over all the same: it can have an issue in flight. When it, or an answer that decides about one of them, cannot be read, `start` SHALL begin no run and `next` SHALL hand out nothing and record nothing but the pull requests it had left for a person before that read, each with code 3: what could not be read is never taken for no pull request, nor for a reason to leave one. A read that failed inside the existing-work check, which is every entry of its `errors` that is not in its `limits`, is such an answer; the limits are not.
 
 `start` SHALL print, before any issue is handed out, how many pull requests are open that this run has not had yet, which of them it takes over unless a check at its turn finds a reason not to, and each other one with its reason.
 
@@ -160,11 +160,12 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 | the Current Status of #5 names #78, which is from `idd/5-z` of a fork, and the author of #5 can write to the repository | goes on with the issues | the other work |
 | the same, and the author of #5 cannot write; or the Current Status of #5 names #77 itself | takes it over | |
 | its branch is `idd/5-` | takes it over | |
-| a working tree has `idd/5-x` checked out; a local branch has a commit it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
-| a clone of #5 is recorded in `idd-clone-places`, also when the run was started in a linked worktree, or when the clone is not there now | goes on with the issues | the clone |
-| `idd-clone-places` cannot be read | goes on with the issues | that it is not known whether another session works on #5 |
-| a clone of #9 is recorded there | takes it over | |
-| a local `idd/5-x` at the same commit; a record of a run that has a result | takes it over | |
+| a working tree has `idd/5-x` checked out; a local branch, the default branch before its push among them, has a commit of #5 it does not have; a directory, a clone or a recent record of #5 is there | goes on with the issues | the sign |
+| `idd-clone.py create 5 --dir` put a clone of #5 at another place, also when this run was started in a linked working tree | goes on with the issues | the place, and `idd-clone.py cleanup 5` as what removes it |
+| the same, and nothing is at that place now | goes on with the issues | that it may hold commits that are nowhere else, and the command that forgets the place, as `idd-clone.py` prints it |
+| the record of those places cannot be read | goes on with the issues | that it cannot be read |
+| such a clone of #6, or one of #5 that `idd-clone.py cleanup` removed | takes it over | |
+| a local `idd/5-x` at the same commit; a commit of #8 on the local default branch that was not pushed; a record of a run that has a result | takes it over | |
 
 - **GIVEN** a run on the PR path with #5, #9 and the pull request #77 from `idd/5-x` for #5, as the row says
 - **WHEN** `next` is called
@@ -180,6 +181,17 @@ In rest mode the text of a pull request that is open already SHALL be kept when 
 - **GIVEN** #71 for #7 with a label, and #77 for #5
 - **WHEN** `next` is called while the people of #77 cannot be read; the label is taken away, which the list does not show here; and `next` is called again
 - **THEN** the first call exits with code 3 and the state holds #71 with its reason; the second takes #77 over and makes no read for #71; `start --take-over` and `report` name #71 as left for a person; and after #5 was recorded, `next` goes on with #9, or takes #71 over when the list says that it was updated or has another head commit
+
+#### Scenario: more open pull requests than the existing-work check reads
+
+- **WHEN** the repository has as many open pull requests as the existing-work check reads at most
+- **THEN** `start` begins no new run and says why
+
+##### Example: the limit and one below it
+
+- **GIVEN** 1000 open pull requests; then 999; then 1000 again, with the run that `start` began in between
+- **WHEN** `start` is called; and the third time with `--take-over`
+- **THEN** the first call exits 3, names the number of open pull requests, and leaves no run state; the second and the third exit 0
 
 #### Scenario: a list that cannot be read is not an empty one
 

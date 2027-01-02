@@ -54,4 +54,4 @@ Every GitHub call that `/idd-all #N` makes in a cloud session from its own bash 
 
 - **GIVEN** the skills, the spec wrapper, the reference, `gh_rest.py` and `gh_egress_rest.py`
 - **WHEN** they are compared
-- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; ten skills have the runtime note, `idd-close` with its own blocks among them, and four the stop note
+- **THEN** no bash block of `idd-all` or of the spec wrapper that runs in a cloud session has porcelain; the reference maps every porcelain form and field of the other skills, and lists the fields and flags the code has; fourteen skills have the runtime note, `idd-close`, `idd-comment`, `idd-edit`, `idd-config` and `idd-reorganize` with their own blocks among them, and four the stop note

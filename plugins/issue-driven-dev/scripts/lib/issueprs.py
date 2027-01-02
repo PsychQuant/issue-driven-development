@@ -23,6 +23,7 @@ asked newest-created first and reading stops at the first pull request created b
 requests follows the issue's age, not the repository's size. A list still running after MAX_PAGES pages was not read
 whole: `complete` is False then, and "nothing found" is not "there is none".
 """
+import itertools
 import os
 import re
 import sys
@@ -110,14 +111,21 @@ def listed(repo, state, since, heads=None):
     """(complete, [pull request as GitHub answers it]) of `repo` in `state` (open | merged) created at `since` or later,
     newest first. One read serves every issue asked about (#581, #861): `matching` picks an issue's own out of it.
     `heads`, a set, gets the head commit of every merged pull request on the pages read, the ones created before `since`
-    among them: whether a branch is what a merge left behind does not depend on when an issue was opened."""
+    among them: whether a branch is what a merge left behind does not depend on when an issue was opened. With `heads`
+    the pages overlap (gh_rest.steady_pages), so that no pull request is missed when one leaves the list meanwhile (#955)."""
     rest = {"open": "open", "merged": "closed"}[state]
-    found = []
-    for page in range(1, MAX_PAGES + 1):
-        data = _api(repo, f"pulls?state={rest}&sort=created&direction=desc&per_page={PAGE}&page={page}",
+    found, have = [], set()
+
+    def read(size, page):
+        data = _api(repo, f"pulls?state={rest}&sort=created&direction=desc&per_page={size}&page={page}",
                     "the pull request list")
         if not isinstance(data, list):
             raise Unread("the pull request list is not a list")
+        return data
+
+    pages = gh_rest.steady_pages(read) if heads is not None else \
+        ((rows, len(rows) < PAGE) for rows in (read(PAGE, page) for page in range(1, MAX_PAGES + 1)))
+    for data, last in itertools.islice(pages, MAX_PAGES + (heads is not None)):   # one more, for the rows that are read twice
         if heads is not None:
             heads.update(it["head"]["sha"] for it in data if isinstance(it, dict) and it.get("merged_at")
                          and isinstance(it.get("head"), dict) and isinstance(it["head"].get("sha"), str))
@@ -127,10 +135,11 @@ def listed(repo, state, since, heads=None):
                 raise Unread("a pull request has no creation time")
             if created < since:
                 return True, found
-            if state == "merged" and not it.get("merged_at"):
+            if state == "merged" and not it.get("merged_at") or heads is not None and it.get("number") in have:
                 continue
             found.append(it)
-        if len(data) < PAGE:
+            have.add(it.get("number"))
+        if last:
             return True, found
     return False, found
 

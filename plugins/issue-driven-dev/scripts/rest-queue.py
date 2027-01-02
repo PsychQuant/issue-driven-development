@@ -32,7 +32,8 @@ start   begins a run and prints the list and the token of the run. A run whose l
         modes would be written below C (IDD_STOP_LOG there or relative, or unset with the default file there), or when the
         CI gate has no configuration for this repository (idd-ci-gate.sh status, #856); and it writes the state only after its whole output was written, so that a token nobody got never counts.
         The open pull requests are read here too (#940): it prints which of them the run takes over before any issue, and why
-        a person is needed for each of the others. A list that cannot be read begins no run.
+        a person is needed for each of the others. A list that cannot be read begins no run, and one of
+        PR_LIMIT or more no new run (#955): the existing-work check could say clear of no issue.
 next    hands out the open pull requests first (#940), each as the one issue it declares, with "pr" and "resume_branch" beside
         "next": those of this account, from a branch idd/N or idd/N-… of this repository into the default branch, that
         nothing holds back (sorted_out, held_back and lib/openpr.py: closed lists; every other one is kept for the report
@@ -44,9 +45,13 @@ next    hands out the open pull requests first (#940), each as the one issue it 
         replaces nothing; it is bound to the issue by a mark in its git directory and by the URLs git reports for its
         origin. The clone takes along C's own .claude/.idd/local.json, kept out of its git status (lib/configcopy.py, #856);
         next hands out nothing (exit 3) when it cannot. A candidate with a local branch of its own (idd/N, idd/N-…), with
-        a commit on another local idd/ branch that the default branch does not have (its subject ends in `(#N)`, or a
-        line starts with Refs and names it, #857), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
-        not handed out. Every answer with an issue holds the path of the run. For an issue in flight on the
+        a commit on another local idd/ branch that neither the default branch nor the local one of that name has (its subject ends in `(#N)`, or a
+        line starts with Refs and names it, #857), with such a commit on the local default branch that origin's, as of the last
+        fetch or push there, does not have, not by another commit with the same change either (#976; when there is no origin's to compare with, any such commit), with something at the place of its directory, or for which the existing-work check does not say clear, is recorded as existing work instead and
+        not handed out. The check is asked about the first candidate by itself; when that one is not clear, about the others in
+        one call (up to 100 at once), and once more about each one before it is handed out (#954); the local branches and commits are read
+        once more after that. A local idd/ branch or default branch that git leaves out as broken ends the command (3). Every candidate is written
+        into the run state as soon as it is decided. Every answer with an issue holds the path of the run. For an issue in flight on the
         direct-commit path it also says how many commits the default branch there has that origin's, as of the last fetch or
         push there, does not ("ahead"; null: could not be counted), which exist nowhere else, and where the issue is
         continued ("resume": start, phase or close-stage; where_it_stood). The check reads origin's branches in a repository of its own in the state folder
@@ -114,6 +119,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil   # read_issues: the temporary folder of the bodies it renders
 import stat
 import subprocess
@@ -132,8 +138,8 @@ import configcopy  # noqa: E402  the user's local.json, taken along into the dir
 import mainworktree  # noqa: E402  where that file is when --cwd is a linked worktree (#865)
 import rendered  # noqa: E402  GitHub's rendering of a body
 import reststate  # noqa: E402  what a run state is: read here and by the close stage
+import workdirs  # noqa: E402  where idd-clone.py create --dir put the clone of an issue (#880)
 import tracker  # noqa: E402  what makes an issue a tracker (#357): a label, or Phase: tracking in the body
-import workdirs  # noqa: E402  where a clone of an issue is when its place was given (#880)
 from reststate import STATE_NAME, STATE_TTL, STATE_VERSION  # noqa: E402
 import cloudsession  # noqa: E402  scripts/lib/cloudsession.py (#416)
 from ghread import (TEST, Stop, Unread, can_write, gh_json, gh_paginated, html_root, iso, issue_comments, issue_view,  # noqa: E402
@@ -757,25 +763,58 @@ def named_by(subject, message):
     return set(issuerefs.numbers(end.group(1))[1] if end else []) | set(issuerefs.numbers(message, issuerefs.COMMIT_REFS)[0])
 
 
-def idd_commits(cwd, default):
-    """({issue number: [(local branch, abbreviated commit), …]}, compared) for the commits of the local idd/* branches that the
-    default branch does not have (#857): a branch that holds the work of several issues carries only one number in its
-    name. The default branch is origin's as of the last fetch here, or the local one when there is none; with neither,
-    nothing can be compared and `compared` is False."""
-    base = next((r for r in (f"refs/remotes/origin/{default}", f"refs/heads/{default}")
-                 if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
+def fetch_default(default):
+    """The command that brings origin/<default> of the repository a run was started in up to date, or makes it: the refspec is
+    named, as a clone of another single branch would not fetch it. Quoted for a shell."""
+    return "git fetch origin " + shlex.quote(f"+refs/heads/{default}:refs/remotes/origin/{default}")
+
+
+def changes_nothing(cwd, commit, todo):
+    """True when the commit has no change of its own (--allow-empty). git takes any two of these for the same change."""
+    return not git(cwd, ["log", "-1", "--format=", "--raw", commit, "--"], f"could not read the commit {commit}", todo).strip()
+
+
+def local_commits(cwd, default):
+    """({issue number: [(local branch, abbreviated commit, what does not have it), …]}, what could not be compared) for the
+    commits of the repository at --cwd that nobody else may have. Two places, no third: the local idd/* branches (#857: a
+    branch that holds the work of several issues carries only one number in its name), against the default branch, which is
+    origin's as of the last fetch or push here, or the local one when there is none; and the local default branch (#976: the
+    direct-commit way of working leaves its commits there), against origin's only: a commit whose change origin's has by
+    another commit (a cherry-pick, a rebase merge) does not count there. A commit an idd/ branch shares with the local default
+    branch is that one's. With no origin's, whether a commit of the local one was pushed cannot be told: what does not have
+    it is then "". `default` is the name GitHub gives, whatever is checked out. GitFailed when git leaves one of these
+    branches out as broken: it only warns, and the work on it would not be seen."""
+    theirs, ours = f"refs/remotes/origin/{default}", f"refs/heads/{default}"
+    base = next((r for r in (theirs, ours) if git_ok(cwd, ["rev-parse", "--verify", "--quiet", r + "^{commit}"])), None)
     todo = f"check that git can read this working tree, {AGAIN}"
-    refs = git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/idd/"], "could not list the local branches", todo).splitlines()
-    if base is None:
-        return {}, not refs
+    mine = lambda r: r == ours or r.startswith("refs/heads/idd/")   # a pattern of for-each-ref also names what is below it, and it warns of its neighbours
+    rc, out, err = run_cmd([*GIT, "-C", cwd, "for-each-ref", "--format=%(refname)", "refs/heads/idd/", ours], env=dict(os.environ, LC_ALL="C"))
+    if rc != 0 or any(mine(r) for r in re.findall(r"ref (refs/\S+)$", err, re.M)):
+        raise GitFailed("could not list the local branches", one_line(err, 200) or f"git exited {rc}", todo)
+    refs = [r for r in out.splitlines() if mine(r)]
+    short, notes = one_line(default, 60), []
+    if base is None and refs:
+        notes.append(f"the commits of the local idd/ branches were not looked at: this repository has no {short} to compare them with")
+        refs = [r for r in refs if r == ours]
+    if base != theirs and ours in refs:
+        notes.append(f"this repository has no origin/{short}: whether the commits of the local branch {short} were pushed cannot be told, "
+                     f"and an issue one of them names is recorded as existing work — run {fetch_default(default)} there")
     found = {}
-    for ref in sorted(refs):
-        out = git(cwd, ["log", "--format=%h%x00%s%x00%B%x1e", ref, "--not", base, "--"], f"could not read the commits of {one_line(ref, 120)}", todo)
+    for ref in sorted(refs, key=lambda r: (r == ours, r)):   # the default branch last: what an idd/ branch says stays the reason
+        lacks_it = default if ref != ours else f"origin/{default}" if base == theirs else ""
+        which = ([ref, "--not", base, *(r for r in refs if r == ours)] if ref != ours else
+                 ["--cherry-mark", "--right-only", f"{theirs}...{ours}"] if lacks_it else [ref])
+        out = git(cwd, ["log", "--format=%m%h%x00%s%x00%B%x1e", *which, "--"],
+                  f"could not read the commits of {one_line(ref, 120)}", todo)
         for entry in out.split("\x1e"):
             sha, subject, message = (entry.strip("\n").split("\0", 2) + ["", ""])[:3]
-            for n in named_by(subject, message):
-                found.setdefault(n, []).append((ref[len("refs/heads/"):], sha))
-    return found, True
+            mark, sha = sha[:1], sha[1:]
+            named = named_by(subject, message)
+            if mark == "=" and named and not changes_nothing(cwd, sha, todo):   # origin's has the same change by another commit
+                continue
+            for n in named:
+                found.setdefault(n, []).append((ref[len("refs/heads/"):], sha, lacks_it))
+    return found, notes
 
 
 STATUS = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames"]
@@ -1140,29 +1179,78 @@ def check_repo(cwd, url):
     return path
 
 
-def looked_up(where, repo, n, *more):
-    """(verdict or None, reason, the whole answer) of the existing-work check for the issue, run in the repository `where`
-    (check_repo), with the options `more`. None: it gave no answer that can be read."""
+def asked(where, repo, numbers, *more):
+    """(what the existing-work check answers for the issues in one call, or {}; its exit code; its first line on standard
+    error), run in the repository `where` (check_repo), with the options `more`."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
     env["GIT_DIR"] = where   # git finds no other repository, whatever it would discover from the path or the caller set
-    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, str(n)], env=env)
+    rc, out, err = run_cmd(["bash", CHECK_SCRIPT, "--cwd", where, *more, repo, *map(str, numbers)], env=env)
     try:
-        answer = json.loads(out)
-        found = answer["issues"][str(n)]
-        verdict, reason = found["verdict"], one_line(found.get("reason") or "", 200)
-    except (ValueError, KeyError, TypeError):
-        return None, one_line(err, 200) or f"the check exited {rc} without an answer", {}
-    return (verdict if rc == 0 else None), reason, answer
+        return json.loads(out), rc, err
+    except ValueError:
+        return {}, rc, err
+
+
+def said_of(answer, n):
+    """(verdict or None, reason) for the issue in what `asked` gave. None: there is nothing there that can be read."""
+    got, rc, err = answer
+    try:
+        found = got["issues"][str(n)]
+        return (found["verdict"] if rc == 0 else None), str(found.get("reason") or "")
+    except (KeyError, TypeError, AttributeError):
+        return None, one_line(err, 200) or f"the check exited {rc} without an answer"
+
+
+def looked_up(where, repo, n, *more):
+    """(verdict or None, reason, the whole answer) of the existing-work check for one issue."""
+    answer = asked(where, repo, [n], *more)
+    verdict, reason = said_of(answer, n)
+    return verdict, one_line(reason, 200), answer[0] if isinstance(answer[0], dict) else {}
+
+
+def why_not(verdict, reason):
+    """'' for a verdict of clear; otherwise the reason the issue is not handed out."""
+    if verdict == "clear":
+        return ""
+    reason = one_line(reason, 200)
+    if verdict in ("resume", "blocked"):
+        return f"{EXISTING_WORK} {reason or verdict}"
+    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
 
 
 def existing_work(where, repo, n):
     """'' when the existing-work check says clear for the issue; otherwise the reason it is not handed out."""
-    verdict, reason, _ = looked_up(where, repo, n)
-    if verdict == "clear":
-        return ""
-    if verdict in ("resume", "blocked"):
-        return f"{EXISTING_WORK} {reason or verdict}"
-    return f"{EXISTING_WORK} could not be determined ({reason or verdict or 'no answer'}) — look at the issue's pull requests and branches"
+    return why_not(*looked_up(where, repo, n)[:2])
+
+
+def blocks_for_sure(answer, n):
+    """Whether the check found a pull request that blocks the issue whatever a read that failed would have said: an open one
+    that is not the issue's own (E1, E7), or a merged one (E3) when the reopenings of the issue were read. Closed list."""
+    return any((e.get("kind") in ("E1", "E7") and e.get("own") is False and e.get("trusted", True))
+               or (e.get("kind") == "E3" and e.get("excused") is False and not e.get("events_unread"))
+               for e in answer["issues"][str(n)].get("evidence") or [])
+
+
+ASKED_AT_ONCE = 100   # issues in one call of the check: its command line stays short, and a next that is ended loses one call at most
+
+
+def existing_work_of_all(where, repo, numbers):
+    """{issue: the reason it is not handed out, or '' when it is to be asked about by itself}, from one call of the check
+    (#954). By itself: an issue it says clear for, since a pull request can be opened until its turn comes, and one it could
+    not read something about, since the next read may answer. An `unknown` that only limits of the check explain
+    (`limits`, #940) is settled: reading again changes nothing. When a read of the call failed, a branch to resume may be a
+    leftover the check could not tell, so only a pull request that blocks for sure is settled."""
+    answer, out = asked(where, repo, numbers), {}
+    failed = isinstance(answer[0], dict) and [e for e in answer[0].get("errors") or [] if e not in (answer[0].get("limits") or [])]
+    for n in numbers:
+        verdict, reason = said_of(answer, n)
+        limits, left = answer[0].get("limits") or [] if verdict == "unknown" else [], reason
+        for limit in limits:
+            left = left.replace(limit, "")
+        settled = (verdict == "resume" and not failed) or (verdict == "blocked" and (not failed or blocks_for_sure(answer[0], n))) \
+            or (limits and reason and (not failed or not left.strip("; ")))
+        out[n] = why_not(verdict, reason) if settled else ""
+    return out
 
 
 # ── the open pull requests, before the issues (#940) ───────────────────────
@@ -1176,7 +1264,7 @@ PR_QUERY = ("query($o:String!,$r:String!,$c:String){repository(owner:$o,name:$r)
             "pullRequests(states:OPEN,first:%d,after:$c,orderBy:{field:CREATED_AT,direction:ASC}){"
             "pageInfo{hasNextPage endCursor} nodes{%s author{login}}}}}" % (PAGE, " ".join(PR_FIELDS)))
 MERGEABLE_ASKS = 5   # GitHub works out `mergeable` after it was asked for it
-PR_LIMIT = 1000      # pull requests of each list the existing-work check reads for one that is open: 100 are not enough for an older issue
+PR_LIMIT = 1000      # open and merged pull requests the existing-work check reads at most (of each), without --pr-limit too
 
 
 def checked_pr(node):
@@ -1257,23 +1345,26 @@ def worked_on_here(cwd, top, where, n, p):
                           f"check that git can read this working tree, {AGAIN}"))
         if not held(tip):
             return f"the local branch {one_line(name, 80)} has commits that the pull request does not have"
-    for name, commit in idd_commits(cwd, p["baseRefName"])[0].get(n, []):
+    for name, commit, _ in local_commits(cwd, p["baseRefName"])[0].get(n, []):
         if not held(commit):
             return f"the local branch {one_line(name, 80)} has a commit of #{n} ({commit}) that the pull request does not have"
-    # idd-clone.py makes its clones in the main working tree, also when this run was started in a linked one
+    main = main_of(top)[0]   # idd-clone.py makes its clones there, also when this run was started in a linked one
     for place, what in ((dir_of(top, n), "a directory an earlier rest run left"),
                         *((os.path.join(folder, *WORKTREES.split("/"), f"clone-{n}"), "a clone another session made for it")
-                          for folder in dict.fromkeys((top, main_of(top)[0])))):
+                          for folder in dict.fromkeys((top, main)))):
         if os.path.lexists(place):
-            return f"{what} is there: {place} — rest mode removes no directory"
-    try:
-        given = workdirs.given_places(cwd).get(n)   # one that `idd-clone.py create --dir` made (#880)
+            return Whole(f"{what} is there: {place} — rest mode removes no directory")
+    try:   # or at the place create --dir was given, anywhere on this machine; its record goes when the clone is cleaned up (#880)
+        given = workdirs.given_places(main).get(n)
     except workdirs.PlacesUnreadable as why:
-        return f"the record of the clones other sessions made could not be read, so it is not known whether another session works on #{n}: {one_line(why, 200)}"
+        return f"the record of the clones idd-clone.py put elsewhere cannot be read ({one_line(why, 120)}): one of #{n} may be there"
+    if given and os.path.lexists(given):
+        return Whole(f"a clone another session made for it (idd-clone.py cleanup {n} removes it once nothing in it would be lost) "
+                     f"is there: {given} — rest mode removes no directory")
     if given:
-        return (f"a clone another session made for it is there: {one_line(given, 200)}" if os.path.lexists(given) else
-                f"a clone another session made for it was put at {one_line(given, 200)} and is not there now: it may have been moved, "
-                "with commits that are nowhere else (idd-clone.py create says how to take it back or forget it)")
+        return Whole("a clone another session made for it is not at its place now and may hold commits that are nowhere else; when "
+                     f"it is gone for good, forget it with: {workdirs.forget(main, n)} (it was put at {given}; when it was moved, "
+                     f"idd-clone.py create {n} --dir <where it is now> takes it back)")
     began = reststate.age(os.path.join(state_dir(cwd), f"idd-all-run-{n}.json"), now())
     if began is not None and began < STATE_TTL and not os.path.lexists(os.path.join(state_dir(cwd), f"idd-all-result-{n}.json")):
         return f"an /idd-all run of #{n} wrote its record in this working tree less than 24 hours ago and no result: it may be going on"
@@ -1387,10 +1478,20 @@ def other_work(where, repo, n, p):
     return "" if verdict == "resume" else f"the existing-work check does not find it for #{n}"
 
 
+class Whole(str):
+    """A reason with a path or a command in it, which is wrong when it is cut or when two spaces in it become one."""
+
+
+def left_because(why):
+    """The reason a pull request is left for a person with, on one line: a Whole one with every character it has (a control
+    character reads as a space), any other as a reason of an issue."""
+    return "".join(ch if ch.isprintable() else " " for ch in why) if isinstance(why, Whole) else one_line(why, REASON_MAX)
+
+
 def left_before(st, p):
     """Why this run left the pull request for a person already; '' when it did not, or when the pull request has another head
     commit or was updated since (as the list says that is read anyway): it is judged once more then."""
-    return next((x["reason"] for x in st["prs"]["left"] if x["number"] == p["number"]
+    return next((Whole(x["reason"]) for x in st["prs"]["left"] if x["number"] == p["number"]   # written by left_because
                  and x.get("updated") == p["updatedAt"] and x.get("head") == p["headRefOid"]), "")
 
 
@@ -1414,7 +1515,7 @@ def next_pr(cwd, top, repo, st, lst):
             why, kept = held_back(cwd, top, repo, where, p, n, me, st["default"])
         if not why:
             return p, n, kept
-        one = {"number": p["number"], "reason": one_line(why, REASON_MAX), "updated": p["updatedAt"], "head": p["headRefOid"]}
+        one = {"number": p["number"], "reason": left_because(why), "updated": p["updatedAt"], "head": p["headRefOid"]}
         st["prs"]["left"] = sorted([x for x in st["prs"]["left"] if x["number"] != one["number"]] + [one], key=lambda x: x["number"])
         save_state(cwd, st)
         print(f"→ PR #{one['number']} is left for a person: {one['reason']}", file=sys.stderr)
@@ -1429,11 +1530,17 @@ def pr_lines(st, repo, lst):
     if st["prs"]["done"]:
         return ["open pull requests: this run has looked at them already; it goes on with the issues"]
     prs, done = read_prs(repo), {x.get("pr") for x in st["attempts"]}   # those the run had already are in the report
+    # one the check does not read can be for any issue: each would be recorded as tried, and none run (#955). Only a new run is
+    # refused (its state was never written): one that goes on can have an issue in flight
+    if len(prs) >= PR_LIMIT and not st["updated_at"]:
+        raise Stop(f"{repo} has {len(prs)} open pull requests, and the existing-work check reads no more than {PR_LIMIT}: one it "
+                   "does not see could be for any issue, so nothing could be handed out — no run is begun; merge or close "
+                   "some of them, or name the issues: /idd-all #N")
     rows = [(p, n, left_before(st, p) or why) for p, n, why in sorted_out(st, prs, lst, session_login() if prs else "") if p["number"] not in done]
     take = [f"PR #{p['number']} (#{n})" for p, n, why in rows if not why]
     return [f"open pull requests not handled yet ({len(rows)}), handled before any other issue is handed out",
             f"  to take over, each unless a check at its turn finds a reason not to ({len(take)}): {', '.join(take) or '-'}"
-            ] + [f"  left for a person: PR #{p['number']} — {one_line(why, REASON_MAX)}" for p, n, why in rows if why]
+            ] + [f"  left for a person: PR #{p['number']} — {left_because(why)}" for p, n, why in rows if why]
 
 
 def write_out(text, what, then):
@@ -1481,7 +1588,7 @@ def usage(msg):
 
 
 def list_lines(lst, attempted=(), branches=None, dirs=None, commits=None):
-    """`commits`: {issue: [(local branch, commit), …]} of idd_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
+    """`commits`: {issue: [(local branch, commit, …), …]} of local_commits; `branches`: {issue: [local branch names]} of the repository the run was started in; `dirs`: {issue: what is
     at the place of its directory}; both when there is a working tree to look at."""
     there = set(branches or {}) | set(dirs or {}) | set(commits or {})
     local = [n for n in lst["order"] if n not in attempted and n in there]
@@ -1683,11 +1790,10 @@ def cmd_start(argv):
     if flight:
         out.append(f"in flight, no result recorded yet: #{flight['issue']}" + (f" in {flight['dir']}" if flight.get("dir") else ""))
     mine = {x["issue"] for x in st["attempts"] if x.get("dir")}   # the directories of this run are not existing work
-    commits, compared = idd_commits(cwd, st["default"])
+    commits, not_compared = local_commits(cwd, st["default"])
     out.append("\n".join(list_lines(lst, attempted, branches, {n: p for n, p in kept_dirs(top).items() if n not in mine}, commits)))
     out += pulls
-    if not compared:
-        out.append(f"the commits of the local idd/ branches were not looked at: this repository has no {one_line(st['default'], 60)} to compare them with")
+    out += not_compared
     out.append("a candidate with a pull request or a branch on GitHub is not run either: it is recorded as existing work when its turn comes"
                + (", unless the run took its pull request over before" if st.get("prs") else ""))
     # The output first, the state after it: a token that was not written out is no token of the run, and the token of
@@ -1839,21 +1945,45 @@ def cmd_next(argv):
                          **taken_over(flight)})
     attempted = {x["issue"] for x in st["attempts"]}
     todo = [n for n in lst["order"] if n not in attempted]
-    branches, commits = idd_branches(cwd), idd_commits(cwd, st["default"])[0]
-    where = None   # the repository of the existing-work check, made once for this call
+    read_here = lambda: (idd_branches(cwd), local_commits(cwd, st["default"])[0])
+    branches, commits = read_here()
+
+    def kept_here(n):
+        """(the reason, the place it names or None) when the repository at --cwd holds work on the issue; else ('', None)"""
+        if n in branches:
+            return f"{EXISTING_WORK} local branch {branches[n][0]}", None
+        if n in commits:   # a branch that holds the work of several issues (#857), or the default branch before its push (#976)
+            name, commit, lacks_it = commits[n][0]
+            has = f"local branch {name} has a commit of it ({commit})"
+            fetch = fetch_default(st["default"])
+            if not lacks_it:
+                return (f"{EXISTING_WORK} could not be determined ({has}, and this repository has no origin/{st['default']} to tell whether it was "
+                        f"pushed) — run {fetch} there, or look at that commit"), None
+            return f"{EXISTING_WORK} {has} that {lacks_it} does not have" + (
+                f" — push it; or, when origin has it by now, run {fetch} there and rebase ({lacks_it} is as of the last fetch)"
+                if name == st["default"] else ""), None
+        place = dir_of(top, n)
+        if os.path.lexists(place):
+            return f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it", place
+        return "", None
+
+    where = None    # the repository of the existing-work check, made once for this call
+    looked = None   # {issue: what the check said when it was asked about many at once}; None: it was not asked yet (#954)
     while todo:
         n = todo.pop(0)
         # work that exists is for a person: four questions, in this order (closed list, the spec's)
-        if n in branches:
-            found, place = f"{EXISTING_WORK} local branch {branches[n][0]}", None
-        elif n in commits:   # a branch that holds the work of several issues (#857)
-            found, place = f"{EXISTING_WORK} local branch {commits[n][0][0]} has a commit of it ({commits[n][0][1]}) that {st['default']} does not have", None
-        elif os.path.lexists(dir_of(top, n)):
-            place = dir_of(top, n)
-            found = f"{EXISTING_WORK} directory {place} — rest mode removes no directory: look at it and delete it"
-        else:
+        found, place = kept_here(n)
+        if not found:
             where = where or check_repo(cwd, st["origin"])
-            found, place = existing_work(where, repo, n), None
+            if looked is None:   # the first by itself: when it is clear, the others need no look now
+                looked = {n: ""}
+            elif n not in looked:
+                others = [n] + [m for m in todo if not kept_here(m)[0]][:ASKED_AT_ONCE - 1]
+                looked.update(existing_work_of_all(where, repo, others) if len(others) > 1 else {n: ""})
+            found = looked[n] or existing_work(where, repo, n)   # by itself and right before it is handed out
+            if not found:   # the check takes its time, and someone may work at --cwd meanwhile (#976): what is there is read once more
+                branches, commits = read_here()
+                found, place = kept_here(n)
         if found:
             st["attempts"].append(stopped_attempt(n, found, place))
             save_state(cwd, st)
@@ -2133,7 +2263,7 @@ def cmd_report(argv):
             out += about(st, x) + rows_of(x["issue"])
         if st["prs"]["done"] or st["prs"]["left"]:
             out.append(f"pull requests left for a person ({len(st['prs']['left'])}):" + ("" if st["prs"]["left"] else " -"))
-            out += [f"  PR #{p['number']} — {one_line(p['reason'], REASON_MAX)}" for p in st["prs"]["left"]]
+            out += [f"  PR #{p['number']} — {left_because(Whole(p['reason']))}" for p in st["prs"]["left"]]
         if not st["prs"]["done"]:
             out.append("the run ended before it had looked at every open pull request; no other issue was begun")
     out.append(f"closed ({len(closed)}):" + ("" if closed else " -"))

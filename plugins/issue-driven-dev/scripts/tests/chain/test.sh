@@ -141,6 +141,7 @@ if group begin; then
 fi
 
 # spectra-scenario: idd-all-chain / an epic is solved through its children
+# spectra-scenario: north-star-tracker / the root of the chain is the Epic of an ordered bundle
 if group epic; then
   scenario epic; issue 7 open epic "## Children
 - [ ] #11 a
@@ -171,6 +172,7 @@ if group epic; then
 fi
 
 # spectra-scenario: idd-all-chain / a sub-run is what the chain runs now
+# spectra-scenario: idd-all-chain / an issue of the chain ends
 if group sub-run; then
   scenario sub; solve_root; spawn 21 sister-bug; python3 "$CQ" check --cwd "$C" --issue 21 2> /dev/null; assert_exit "before its turn" 3 $?
   next_is "in flight" 21; AT=$(head_of)
