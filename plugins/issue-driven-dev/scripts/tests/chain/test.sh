@@ -525,6 +525,8 @@ if group rerun-branch; then
   held_now; assert_exit "squashed into a commit of #7: still withheld" 3 $?
   epic nameless 11; cq next 7 > /dev/null; work 11 "feat: nothing said"; again7
   held_now; assert_exit "the run of #11 died after a commit that names nobody: withheld" 3 $?; assert_grep "… and it is taken up" "#11 run (again)" "$OUT"
+  epic died-squashed 11 12; child 11; cq next 7 > /dev/null; work 12; squash; again7
+  held_now; assert_exit "the run of #12 died, and everything was squashed: withheld" 3 $?; assert_grep "… and the line names it" "#12" "$(cat "$S/out")"
   # an epic in between that is off the list
   scenario nested-off; issue 7 open epic "- [ ] #10 a
 - [ ] #12 b"; issue 10 open epic "- [ ] #11 x"; issue 11; issue 12; echo '[]' > "$S/gh/7/comments.json"; echo '[]' > "$S/gh/10/comments.json"
@@ -537,6 +539,11 @@ if group rerun-branch; then
   # an epic that an issue filed
   scenario derived-epic; solve_root; issue 21 open epic "- [ ] #31 x"; issue 31; echo '[]' > "$S/gh/21/comments.json"; spawn 21 sister-bug; spawn 22 sister-bug; child 31; child 22 "Blocking:HIGH:b"
   again7; verify7; past 22; child 22; next_is "the end" done; run; assert_eq "a derived epic is read again, and its child merged" merged "$(status)"
+  for flag in yes no; do   # the two ways on which no list is read again: the chain is off, and the root did not pass at first
+    scenario "derived-off-$flag"; solve_root; issue 21 open epic "- [ ] #31 x"; issue 31; echo '[]' > "$S/gh/21/comments.json"; spawn 21 sister-bug; child 31; cq next 7 > /dev/null
+    issue 21 open epic "- [x] #31 x"; again7 $flag; if [ $flag = no ]; then verify7 "Blocking:HIGH:b"; cq next 7 > /dev/null; fi; verify7; cq next 7 > /dev/null
+    run; stops "--no-chain $flag, and nobody read the list of the derived epic again" "#31 came from the list of #21"
+  done
   # somebody took up an issue that waited
   scenario taken; solve_root; spawn 21 sister-bug; spawn 22 sister-bug; cq next 7 > /dev/null; solve 21 "Blocking:HIGH:b"; phase 21 needs-fix; rec 21 > /dev/null; cq next 7 > /dev/null
   git -C "$C" branch idd/22-own main; git -C "$C" checkout -q idd/22-own; echo o > "$C/o"; git -C "$C" add o; git -C "$C" commit -qm "feat: o (#22)"; git -C "$C" push -q origin idd/22-own; git -C "$C" checkout -q idd/7-x

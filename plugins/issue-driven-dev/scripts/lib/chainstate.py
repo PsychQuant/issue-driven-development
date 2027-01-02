@@ -120,6 +120,11 @@ def why_not(st):
         return "the chain did not end: issues may still be waiting in its queue"
     if st["epic"] and not st["members"]:
         return "no child of the epic was solved"
+    read = [e["issue"] for e in st["epics"] if e.get("read")]
+    lost = [m for m in st["members"] if m["kind"] == "child" and m["parent"] not in read]
+    if lost:   # a run took them over from an earlier one, and did not read again that they still belong to the epic
+        return ", ".join(f"#{m['issue']} came from the list of #{m['parent']}" for m in lost) + \
+            ", which this run did not read as an open epic of its chain: a person decides"
     bad = [f"#{m['issue']} ended as {m['outcome']}" for m in st["members"] if m["outcome"] != "verified"]
     return ", ".join(bad)
 

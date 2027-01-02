@@ -283,6 +283,8 @@ def take_up(cwd, repo, n, run, epic):
             for m in which:
                 release(cwd, run.get("branch"), f"#{m}")
                 release(cwd, run.get("branch"), f"#{m} {NO_ANSWER}")
+        elif last:   # what its run left can be in a squashed commit, and this state, which says that nobody judged it, goes
+            withhold(cwd, run.get("branch"), f"#{last['issue']} {NO_ANSWER}")
         return None, f"→ Chain: the issues of an earlier run ({listed(which)}) are not on this branch any more: it begins with nothing of them"
     wrong = f"it is on {old['branch']}, and this run on {run.get('branch')}" if old["branch"] != run.get("branch") else \
         "it is of another repository" if old["repo"] != repo else \
@@ -553,12 +555,6 @@ def cmd_next(a):
         flight(manifest, st, m)
         print(json.dumps({"do": "run", "issue": m, "args": sub_args(cwd, m, run)}))
         return 0
-    if not st["done"] and not st["halted"]:
-        read = [e["issue"] for e in st["epics"] if e.get("read")]
-        lost = [x for x in st["members"] if x["kind"] == "child" and x["parent"] not in read]
-        if lost:
-            halt(st, f"{listed(x['issue'] for x in lost)} came from the list of {listed({x['parent'] for x in lost})}, which is no open "
-                     "epic of this chain any more, and the branch holds the commits: a person decides")
     st["done"] = True
     write(path, st)
     old = cs.manifest_path(cwd, n)
