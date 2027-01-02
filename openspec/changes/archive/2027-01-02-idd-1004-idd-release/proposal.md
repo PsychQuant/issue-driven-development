@@ -28,7 +28,7 @@ tag、PR、issue 與 changelog 各自都在，沒有程式把它們放在一起�
 
 ## Impact
 
-- Affected specs: `idd-release`（新）、`skill-entry-points`
+- Affected specs: `idd-release`（新）、`skill-entry-points`、`idd-existing-work-lookup`（匯入 `issuerefs` 的程式清單多一支）
 - Affected code:
   - New: plugins/issue-driven-dev/scripts/release-scope.py, plugins/issue-driven-dev/skills/idd-release/SKILL.md, plugins/issue-driven-dev/scripts/tests/release-scope/test.sh
   - Modified: plugins/issue-driven-dev/scripts/tests/skill-description-contract/test.sh, plugins/issue-driven-dev/README.md, plugins/issue-driven-dev/CLAUDE.md, plugins/issue-driven-dev/references/usecase-routing.md, docs/commands.md, docs/skill-dimensions.md, README.md
