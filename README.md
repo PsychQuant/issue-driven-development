@@ -65,8 +65,8 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 用 `/harness-devtools:plugin-deploy`（`harness-devtools` 3.5.0 以上），在本機、更新到最新的 `main` 上做：
 
-1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
-2. 把那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 改成這一版的版本與日期，把它的 README 與這個檔案裡的版本也改好，commit，不用推。
+1. 發 `issue-driven-dev` 時，先跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔，更新本機的 `main`，再跑一次到結束碼是 0。要在第 2 步之前做：`main` 上有還沒推的 commit 時，執行檔發不出去。
+2. 在那個 plugin 的 `CHANGELOG.md` 的 `[Unreleased]` 下面加上這一版的標題（`## [<版本>] - <日期>`），把它的 README 與這個檔案裡的版本也改好，commit，不用推。
 3. 跑 `/harness-devtools:plugin-deploy <plugin>`。它改 `plugin.json`、`marketplace.json` 的版本與 `source.ref`，檢查過之後，把上一步的 commit、發版的 commit 與 tag 一次推出去。發 `issue-driven-dev` 時有兩點不同：
    - 它的說明要 plugin 用執行檔那個 release 的版本號。這裡不用：執行檔有自己的版本號（tag 是 `idd-bin-v<版本>`）。
    - 它讀不出 plugin 要用哪一版執行檔，所以停在 `PUBLISH: unchecked` 問你。第 1 步確認過了，加 `--release-checked` 重跑。
