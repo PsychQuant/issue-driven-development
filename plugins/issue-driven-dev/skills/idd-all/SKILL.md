@@ -76,7 +76,7 @@ allowed-tools:
 雲端的 run 不 merge，貼出與 push 之前也沒有 close stage 替人把關，所以多下面幾條。它們原本是 `docs/idd-online/SKILL.md`（#752）的規則，#778 併進來；本機的 run 不受影響。**判定放在文字與 commit 離開這台機器的地方**，不靠模型記得：留言與 issue 正文都經 `gh-egress.sh`（sub-skill 貼的也是），commit 只經 `scripts/publish-gate.sh` 離開。
 
 - **預設不先問**：上表「做完回報」的動作（留言、`## Current Status`、dashboard、push、開 PR），在下面的清單一項都不成立時直接做。Phase 6 的 `Undo:` 列出**每一個**對外動作（直接做的與人同意後做的都列），各寫網址與怎麼復原。
-- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>"`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一個 run 留下的 show-first hold，第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
+- **有一項成立時**，寫下這個 session 的 hold：`. "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" && idd_cloud_hold_set show-first "<第幾項：原因>" <範圍>`。範圍（#995）：第 1、7 項寫 `run`，管到 session 結束，只有人說可以才清（`idd_cloud_hold_clear`）；第 2 到 6 項寫 `issue`，只管這一張。沒寫範圍就當成 `run`。之後 `gh-egress.sh` 在雲端遇到 hold 就拒絕（exit 17）：unattended 一律拒絕，Phase 6 寫 `Stopped:`；attended 把那一則的**全文**給人看，他說好之後帶 `--shown "$(idd_cloud_shown_sum <title 檔> <body 檔> [其他送出的值的檔…])"` 再送（沒有 title 時給一個空檔；title 也算在內），內容改了就要再給一次。push 由 publish gate 擋：attended 給人看 commit 清單、`git diff --stat` 與 PR 的標題、本文，他說好之後把那個 commit 的 id 設成 `PUBLISH_APPROVED`、PR 標題與本文的 `idd_cloud_shown_sum <title 檔> <body 檔>` 設成 `PR_SHOWN` 再跑 Phase 5 的區塊。Step 0.5 的 `cloud-start` 先清掉上一張 issue 留下的那一種（範圍是 `issue`），管整個 run 的留著並印出原因；第 3 項由它自己寫；其餘各項由模型在成立的當下寫。
 - **安全漏洞**（Phase 4 的 finding，或 commit 裡的 token、私鑰）：寫 `security` hold（`keep-commits.sh --security yes` 自己會寫）。之後這個 session 什麼都不公開，Verify 報告也不貼，沒有任何旗標能放行；漏洞的內容只在對話裡告訴人。人檢查過、在對話裡明說之後才 `idd_cloud_hold_clear security`。
 
 **雲端 session 的先看清單**（這是封閉列舉，只有這七項，不得依性質相似類推第八項）：
@@ -897,7 +897,8 @@ spec preflight 以 3 結束（條件見 script 的開頭）：unattended 以 `St
 . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/cloud-session.sh" || { echo "FATAL: Step 0.5: scripts/lib/cloud-session.sh is missing" >&2; exit 1; }
 cs_stop() { echo "ABORT: Step 0.5: $CS_WHY — nothing was made"; . "${CLAUDE_PLUGIN_ROOT}/scripts/lib/unattended-state.sh" && clear_unattended "$CWD"; exit 1; }   # never rest mode: Step 0.1 refuses it in a cloud session
 if idd_is_cloud_session; then
-  [ "$(idd_cloud_hold_kind)" != show-first ] || idd_cloud_hold_clear   # a show-first hold of an earlier run; a security one stays
+  idd_cloud_hold_clear issue   # a hold written for an earlier issue; one for the whole run stays, and so does a security one (#995)
+  [ "$(idd_cloud_hold_scope)" != run ] || echo "→ Cloud: an earlier hold counts for the whole session and stays: $(idd_cloud_hold_kind) — $(idd_cloud_hold_reason)"
   [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true ] \
     || { CS_WHY="this session cannot push to $GITHUB_REPO, and a cloud run ends in a push. Run it from a local session"; cs_stop; }
   CS_WHY=$(idd_cloud_origin_check "$CWD" "$GITHUB_REPO") || cs_stop
@@ -905,7 +906,7 @@ if idd_is_cloud_session; then
     CS_WHO=$(printf '%s' "$CS_WHO" | tr '\n' ' ')
     [ "$INTERACTION" != unattended ] \
       || { CS_WHY="#$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO): item 3 of the show-first list, and nobody is here to see the texts first"; cs_stop; }
-    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" \
+    idd_cloud_hold_set show-first "item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO)" issue \
       || { CS_WHY="the session's hold could not be written"; cs_stop; }
     echo "→ Cloud show-first, item 3: #$N has text by someone outside OWNER, MEMBER and COLLABORATOR ($CS_WHO) — show every text and the push to the person before it is made (gh-egress and the publish gate hold them)"
   fi
