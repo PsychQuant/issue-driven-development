@@ -132,8 +132,10 @@ things and **only** these:
    (`…@users.noreply.github.com`, `noreply@github.com`, the reserved
    documentation domains, `git@host:` with the path right after the colon, an scp-style remote). The home
    paths are `/home/<name>` and `C:\Users\<name>`, the second one with slashes
-   too. A `/home` directly after the host of a web address, or below a folder or
-   a variable, does not count; a web route written alone and one in a query do.
+   too; written `C:/Users/<name>` it holds the macOS form, which item 2 refuses at
+   every level and no flag releases. A `/home` directly after the host of a web address, or below a folder or
+   a variable, does not count; a web route written alone and one in a query do, and
+   so does a `/home` below a folder whose name ends outside ASCII, such as a Chinese one.
    Accounts of a CI service, a container image or the system do not count, a
    closed list, not extended by likeness: `user`, `runner`, `vsts`, `circleci`,
    `gitlab-runner`, `vscode`, `codespace`, `gitpod`, `node`, `jovyan`,
