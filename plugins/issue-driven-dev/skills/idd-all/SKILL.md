@@ -245,6 +245,8 @@ if [ "$(gh api "repos/$GITHUB_REPO" --jq .permissions.push 2>/dev/null)" = true 
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rest-queue.py" next --cwd "$REST_ROOT" --repo "$GITHUB_REPO" --token "$TOKEN"
    ```
 
+   **用 `run_in_background` 執行它，等它完成的通知**；完成之前不跑這個 run 的其他指令，`next` 拿著 run 的鎖（#984）。它替這一張建資料夾，有大型 submodule 時會超過 Bash 工具單次的時間上限，而被中止的 `next` 要從頭再建；工具對背景指令也有時限時，設成它允許的最大值。clone 或取出 submodule 失敗時 `next` 自己再試，最多三次，中間等 10 秒與 60 秒，再試之前在 stderr 印一行 `→`，那不是停下的原因。環境不允許背景執行時在前景跑，Bash 工具的 timeout 設成 600000 ms。
+
    | 印出的 JSON | 做什麼 |
    |---|---|
    | `{"next": N, "in_flight": false, "dir": …, "root": …, "path": …, "review": …}` | 對 #N 做第 4 步，在 `dir` 那個資料夾裡（第 4 步從 `where` 取得它，不手寫） |
@@ -342,7 +344,7 @@ IDD_REASON
 | 情況 | 處理 |
 |---|---|
 | 第 2 步的 `start` 以 3 結束（path 是降級來的或與接手的 run 不同、`--cwd` 不是 repo 的頂層或頂層的路徑有印不出原樣的字元、有一個 24 小時內寫入而讀不出來的狀態檔、清單讀不到、git 不會忽略狀態檔或放資料夾的位置、執行的帳號沒有寫入權，或這裡不是 git repo；這次還沒有 run 開始） | 把它印在 stderr 的那一行告訴使用者就結束，不呼叫 `stop` 與 `report`：沒有 run 可以停，也沒有結果可以報。先前還沒結束的 run 的狀態留著，24 小時內以 `start --take-over`（旗標相同）會接續 |
-| `next` 或 `record` 以 3 結束（run 已經開始；GitHub、`gh` 的認證、判定程式或 git 讀不到，狀態寫不進去，或這一張的資料夾建不起來） | `stop`，原因照抄它印在 stderr 的那一行（從標準輸入傳，開頭的 `rest-queue: ` 可以留著），再做「結束」一節。`stop` 自己也失敗時直接做「結束」一節 |
+| `next` 或 `record` 以 3 結束（run 已經開始；GitHub、`gh` 的認證、判定程式或 git 讀不到，狀態寫不進去，或這一張的資料夾試過三次還是建不起來；每一張都從同一個 `origin` 建，所以不換下一張試） | `stop`，原因照抄它印在 stderr、以 `rest-queue: ` 開頭的那一行（從標準輸入傳，開頭可以留著），再做「結束」一節。`stop` 自己也失敗時直接做「結束」一節 |
 | `here` 以 1 結束、原因是目前的目錄（shell 沒有把 `cd` 留到下一個指令；第 4 步或第 5 步） | 不在那個資料夾裡做任何事，`stop`，原因照抄它印的那一行（從標準輸入傳），再做「結束」一節：這個環境不支援 rest |
 | 使用者中斷 | 不必做任何事。狀態留著：24 小時內再下同一個 `/idd-all` 指令時 `start` 會說這裡有還沒結束的 run，使用者說要接手，就以 `start --take-over`（旗標相同）會接續。`--review` 存在 run 的狀態裡，再下指令時少帶了也不會被拿掉 |
 | `rest-queue.py` 的任何一個指令、`close-stage.py init`、`reset` 或 `settle-merge` 以 4 結束，或 `close-stage.py run` 說另一個 session 接手了、沒有給 token、這個資料夾的 run 已經找不到、run 的狀態在但讀不出來（另一個指令正拿著這個 run 的鎖，等了 30 秒沒拿到；拿到的 token 不是這個 run 的：另一個 session 用 `start --take-over` 接手了；或 `start` 沒帶 `--take-over`，而這裡有還沒結束的 run，或有另一個 repo 還沒結束的 run） | 這一次的呼叫就此結束，**不呼叫 `stop` 也不呼叫 `report`**：那會把另一個 session 正在跑的 run 結束掉。也不再呼叫 `next`，不用 `start --take-over` 把它搶回來（只有使用者說要接手時才用，見第 2 步）。把它印的那一行告訴使用者：兩個 session 不要跑同一個 rest run |
