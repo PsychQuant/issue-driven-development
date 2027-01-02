@@ -673,7 +673,7 @@ The configuration in `pkg/x` is tracked by git, and `--cwd` is `pkg/x`.
 ---
 ### Requirement: The release for attachments is kept out of releases/latest
 
-The release for attachments holds files of issues and no version of a program, while download links and updaters read `/releases/latest` to find the newest version. When `scripts/attach-upload.py` creates the release, whatever its name, it SHALL create it as a prerelease and SHALL ask GitHub not to mark it as the latest (`gh release create` with `--prerelease` and `--latest=false`). The first is what keeps it out: GitHub answers `releases/latest` with the newest release that is neither a draft nor a prerelease, so with `--latest=false` alone the release for attachments is still the latest of a repository that has no other.
+The release for attachments holds files of issues and no version of a program, while download links and updaters read `/releases/latest` to find the newest version. When `scripts/attach-upload.py` creates the release, whatever its name, it SHALL create it as a prerelease and SHALL ask GitHub not to mark it as the latest (`gh release create` with `--prerelease` and `--latest=false`). The first is what keeps it out: GitHub does not answer `releases/latest` with a draft or a prerelease, while with `--latest=false` alone it still answers with the release for attachments in a repository that has no other.
 
 A release that is there already SHALL be used as it is: the script SHALL NOT edit it, also when it is the latest release of the repository. It can be somebody's own, or hold more than attachments.
 
@@ -682,7 +682,7 @@ A release that is there already SHALL be used as it is: the script SHALL NOT edi
 - **GIVEN** a repository whose releases are versions of a program, with no release `attachments`
 - **WHEN** `attach-upload.py` uploads a file of an issue to it
 - **THEN** the release it creates for the file is a prerelease and is not marked as the latest
-- **AND** `/releases/latest` leads to the newest version of the program, as before
+- **AND** `/releases/latest` leads to the version of the program it led to before
 
 ##### Example: how the release for attachments is created
 
