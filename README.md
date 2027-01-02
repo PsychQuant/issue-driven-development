@@ -63,6 +63,17 @@ claude --plugin-dir issue-driven-development/plugins/issue-driven-dev
 
 使用者裝到哪一個版本，由 `.claude-plugin/marketplace.json` 的 `source` 決定（#998）。合併到 `main` 的改動，要等發版才會到使用者手上。
 
+在本機的 `main` 上跑 `/harness-devtools:plugin-deploy <plugin>`（`harness-devtools` 3.5.0 以上）。它改好版本與 `source.ref`，檢查過之後，把 commit 與 tag 一次推出去。下面幾件事它不會替這個 repo 做：
+
+- **之前**：把這個檔案裡那個 plugin 的版本改好並 commit，不用推，它會一起推出去。它自己只 commit plugin 的資料夾與 `marketplace.json`。
+- **發 `issue-driven-dev` 之前**：跑 `bash plugins/issue-driven-dev/scripts/release-idd-binary.sh check`。結束碼是 1 時，先照那支程式開頭的步驟發布執行檔。
+- **發 `issue-driven-dev` 時**：它會停在 `PUBLISH: unchecked`，因為執行檔有自己的版本號，和 plugin 不同。上一項的結束碼是 0，就是確認過了，加 `--release-checked` 重跑。
+- **之後**：跑 `python3 scripts/marketplace-pins.py check`，見下面的第 3 步。
+
+`/harness-devtools:plugin-update` 不推 tag，升版號時會停下來請你改用 `plugin-deploy`。
+
+### 手動發布
+
 1. 在 `main` 上用一個 commit 改好：
    - 那個 plugin 的 `.claude-plugin/plugin.json`：`version`
    - `marketplace.json` 那一項：`version`，以及 `source.ref`，寫成 `<plugin>-v<版本>`。`idd-route` 0.2.1 發布時沒有 tag，所以現在寫的是 `sha`；它下次發版時，把 `sha` 換成 `ref`
@@ -80,7 +91,7 @@ git tag "$P-v$V" main && git push --atomic origin main "$P-v$V"
 
 推不上去時，先用 `git tag -d "$P-v$V"` 刪掉本機的 tag，把 `main` 更新好，再從第 2 步重來。不刪的話，tag 還指著更新之前的 commit。一個 commit 同時發兩個 plugin 時，兩個 tag 都打好，寫在同一個 `git push --atomic` 後面；推不上去時，兩個 tag 都要刪。
 
-`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。`/harness-devtools:plugin-deploy` 與 `/harness-devtools:plugin-update` 不會改 `source.ref`，`plugin-deploy` 還是先推 commit 才打 tag，所以先不要用它們發布這個 repo 的 plugin。
+`--atomic` 讓 commit 與 tag 一起成功，或一起失敗。分開推的話，中間有一段時間 `marketplace.json` 指向不存在的 tag，所有人都裝不起來。雲端 session 推不了 tag，所以發版要在本機做。
 
 ## Why a separate marketplace?
 
