@@ -2,8 +2,8 @@
 
 - [x] 1.1 Example「where the quotation goes」：`plain-summary` suite 的 A 節與 `baseline-tag-guard` suite；驗證：改動之前失敗
 - [x] 1.2 Example「where the block goes」「what the summary asks then」：`plain-summary` suite 的 C18 到 C20、D14 到 D16；驗證：改動之前失敗（D15 與 D16 釘住現在的行為）
-- [x] 1.3 Example「what the summary asks for」：`clarity-rows` suite 的 C26 到 C33；驗證：改動之前失敗
-- [x] 1.4 Example「what Step 3.6 reads as the Residue」：`residue-prepend-note` suite 的 G16 到 G20；驗證：改動之前失敗
+- [x] 1.3 Example「what the summary asks for」：`clarity-rows` suite 的 C26 到 C33；驗證：改動之前失敗（C26 與 C27 釘住現在的行為）
+- [x] 1.4 Example「what Step 3.6 reads as the Residue」：`residue-prepend-note` suite 的 G16 到 G20；驗證：改動之前失敗（G20 釘住現在的行為）
 
 ## 2. 程式
 
