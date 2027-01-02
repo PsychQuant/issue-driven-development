@@ -45,7 +45,7 @@ if has("down"):
 if argv[:2] == ["pr", "ready"]:
     prs = load()
     for p in prs:
-        if str(p["number"]) == argv[2]:
+        if argv[2] in (str(p["number"]), p["html_url"]):
             p["draft"] = False
     save(prs)
     sys.exit(0)
