@@ -16,6 +16,8 @@
 - 新的 `scripts/chain-queue.py` 與 `scripts/lib/chainstate.py` 決定下一張、把佇列留在磁碟；上限 10 張、3 層，沒有 flag 可以提高。
 - `close-stage.py` 對多張 issue 的 PR 逐張查 gate，報告的範圍要接得起來並蓋住整條 branch，每一張都通過才合併，合併之後逐張 close；有一張沒通過就停在 verified，寫明原因。
 - 關掉的方法兩個：`--no-chain` 管一次，設定 `"chain": false` 管全部。rest mode、雲端 session、direct-commit、讀不到設定時也不 chain。
+- issue 與 epic 的清單只在寫的人都有寫入權時才採用；合併前再查一次，epic 也查。
+- 沒有合併的 chain 由下一次 `/idd-all #N` 接手：branch 還留著那幾張的 commit 就沿用，改寫過就停下並說明。
 - skill `idd-all-chain` 移除，不留別名。
 
 ## Non-Goals

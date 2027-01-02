@@ -13,23 +13,23 @@ When the chain of an `/idd-all` run is on, `chain-queue.py start` MUST make a JS
 ```json
 {
   "schema_version": 2,
-  "session_id": "<uuid>",
+  "session_id": "<run_id of the root>",
   "root_issues": [<integer>, ...],
   "traversal": "dfs",
-  "in_flight": <integer>,
+  "in_flight": <integer or null>,
   "spawned": []
 }
 ```
 
 The `schema_version` field MUST be `2` for the v2 contract. Future schema breaking changes MUST increment this integer; sub-skills reading the file MUST refuse to write entries when `schema_version` does not match the value they were built against (`EXPECTED_SCHEMA_VERSION=2` for the v2 cohort).
 
-The `session_id` field MUST be a UUID generated when the file is made; sub-skills MUST NOT modify `session_id` after initialization.
+The `session_id` field MUST be the `run_id` of the run of the root, which `close-stage.py init` made; sub-skills MUST NOT modify `session_id` after initialization. `chain-queue.py` MUST refuse a manifest whose `root_issues` or `session_id` is not that of the chain it works on, and `chain-queue.py start` MUST NOT overwrite the manifest of a chain of another root that has not ended (capability `idd-all-chain`, requirement "A chain belongs to one run").
 
 The `root_issues` field MUST be an array with exactly one element: the issue `/idd-all` was started on. The v1 singular `root_issue: <integer>` field is removed in v2.
 
 The `traversal` field MUST be `"dfs"`.
 
-The `in_flight` field MUST be the issue the chain runs now; it is the root until the first derived issue begins. `chain-queue.py next` writes it.
+The `in_flight` field MUST be the issue the chain runs now, and `null` while it runs none: from `chain-queue.py start` until the first issue after the root, and between two issues. `chain-queue.py next` sets it, also when it gives the same issue again, and `record` clears it.
 
 The file MUST be deleted when the chain has ended, and by the clean-up of its root: an issue filed later does not join. With the chain off there MUST be no file.
 
@@ -40,7 +40,7 @@ The v1 schema (with singular `root_issue: <integer>` field, no `traversal` field
 #### Scenario: a run with a chain makes the manifest
 
 - **WHEN** `/idd-all #28` starts and its chain is on
-- **THEN** before any sub-skill runs, the manifest exists with `schema_version=2`, a fresh UUID for `session_id`, `root_issues=[28]`, `traversal="dfs"`, `in_flight=28` and `spawned=[]`
+- **THEN** before any sub-skill runs, the manifest exists with `schema_version=2`, the `run_id` of the run of #28 as `session_id`, `root_issues=[28]`, `traversal="dfs"`, `in_flight=null` and `spawned=[]`
 - **AND** the singular `root_issue` field is absent (v1 field removed)
 
 #### Scenario: a run without a chain makes none

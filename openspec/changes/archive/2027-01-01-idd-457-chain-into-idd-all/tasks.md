@@ -9,3 +9,10 @@
 - [x] 2.2 [after: 1.1] requirement「The pull request of a chain is merged when every issue in it passes」與「An issue that does not pass stops the merge, and a failed one the queue」：`close-stage.py`、`chain-outcome.sh`、`keep-commits.sh`；驗證：`chain` 與 `close-stage` suite
 - [x] 2.3 [after: 2.1] `idd-all` 的 Step 0.1、0.4、0.5、0.7、Phase 4、4.2、5、5c、6；驗證：`chain`、`skill-arg-parsing`、`cross-block-vars` suite
 - [x] 2.4 [after: 2.3] 移除 skill `idd-all-chain` 與只有它用的 helper；references、README、`usecase-routing.md`、`docs/commands.md`、`docs/workflows.md` 改成一致；驗證：`chain` suite 的 `text` 一組、`doc-sync-sweep`、`spec-path-refs`
+
+## 3. 獨立審查之後的修正
+
+- [x] 3.1 `chain` suite 新增 `people`、`held`、`unfinished`、`owner`、`rerun` 五組；驗證：修正之前每一組都有失敗
+- [x] 3.2 [after: 3.1] requirement「Only text of people who can write decides what a chain solves」：`lib/intent.py` 的 `outsider`、`chain-queue.py`、`close-stage.py`、`tracker-check.py`；驗證：`chain` suite 的 `people`
+- [x] 3.3 [after: 3.1] requirement「An open security vulnerability keeps the branch in the clone」：`chain-queue.py record` 先寫紀錄，`keep-commits.sh --check` 在結果沒有記下時拒絕；驗證：`chain` suite 的 `held`
+- [x] 3.4 [after: 3.1] requirement「A chain belongs to one run」與「The next run of the root takes up a chain that was not merged」：`chain-queue.py start`、`lib/chainstate.py`、`close-stage.py`；驗證：`chain` suite 的 `owner`、`rerun`、`unfinished`

@@ -102,7 +102,7 @@ tests:
 ---
 ### Requirement: A run chains unless something turns the chain off
 
-Chaining SHALL be the default. Right after the run-state record is made, `idd-all` SHALL ask `chain-queue.py start`, which SHALL print one line, `→ Chain: on — …` or `→ Chain: off — <reason>`, and SHALL make the spawn manifest only when the chain is on. The chain SHALL be off for, in this order: a run with `--in-chain`, rest mode, a Claude Code cloud session, `--no-chain`, a configuration that does not leave it on, a run that was not recorded, and the direct-commit path. The list is closed.
+Chaining SHALL be the default. Right after the run-state record is made, `idd-all` SHALL ask `chain-queue.py start`, which SHALL print one line, `→ Chain: on — …` or `→ Chain: off — <reason>`, and SHALL make the spawn manifest only when the chain is on. The chain SHALL be off for, in this order: a run with `--in-chain`, rest mode, a Claude Code cloud session, `--no-chain`, a configuration that does not leave it on, a run that was not recorded, the direct-commit path, and a run that starts while the chain of another root has not ended in this clone (requirement "A chain belongs to one run"). The list is closed.
 
 In the configuration, the field `chain` SHALL be on when it is absent or `true`, and off for `false`. Any other value, and a configuration file that is not exactly one JSON object or cannot be read, SHALL turn the chain off: a mistake never puts more into a pull request than was asked for. There SHALL be no flag that turns the chain on against the configuration. A `--no-chain` that was lost between two calls of the shell SHALL be an error and SHALL NOT be read as on. A flag that looks like a mistyped `--no-chain` SHALL stop the run.
 
@@ -128,6 +128,7 @@ Rest mode SHALL NOT chain, whatever the configuration says. It has one issue in 
 | an issue of a rest run | off |
 | a Claude Code cloud session | off |
 | no run-state record | off |
+| the chain of another root has not ended in this clone | off, and that root is named |
 
 ##### Example: the words that turn the chain off for one run
 
@@ -160,7 +161,7 @@ tests:
 
 `/idd-all #N` on an issue that is an epic (a tracker as `scripts/tracker-check.py` decides it, but not a north-star roadmap) SHALL go on when the run may chain, and SHALL stop as for every tracker when it may not. The epic itself SHALL NOT be diagnosed, implemented, verified or closed. Its open children SHALL be solved in the order of its body, on the branch of the epic, in one pull request; the children of a child that is an epic too are its children. A child that another open pull request or a branch works on SHALL be left out with that reason (`scripts/check-existing-work.sh`, verdict `blocked` or `resume`); a verdict `unknown` SHALL be said and the child goes on, as in every `/idd-all` run. What a child derives joins as in any chain.
 
-The pull request SHALL NOT name the epic in its `Refs` line. The report SHALL say that the epic is left for a person to close when its children are closed. A run that solved no child SHALL open no pull request.
+The pull request SHALL NOT name the epic in its `Refs` line. The report SHALL say that the epic is left for a person to close when its children are closed. A run that solved no child SHALL push no branch and open no pull request.
 
 #### Scenario: an epic is solved through its children
 
@@ -228,11 +229,11 @@ tests:
 ---
 ### Requirement: The pull request of a chain is merged when every issue in it passes
 
-`close-stage.py run` SHALL merge a pull request that holds more issues than the root, or children of an epic, only when the chain has ended and every issue in it passes what the pull request of one issue has to pass: the verify gate for its own commits, the intent, type and author checks, no word or change by somebody else since the run began, and commits that name that issue. The ranges of the verify reports SHALL meet, each beginning where the one before it ended, and together SHALL cover the branch from the merge base with the default branch to its head. The checks that other accounts can change SHALL be made again for every issue right before the merge. CI SHALL count once, for the last commit.
+`close-stage.py run` SHALL merge a pull request that holds more issues than the root, or children of an epic, only when the chain has ended and every issue in it passes what the pull request of one issue has to pass: the verify gate for its own commits, the intent, type and author checks, no word or change by somebody else (requirement "Only text of people who can write decides what a chain solves" says since when), and commits that name that issue. Each range of the verify reports SHALL begin where the ones before it end, or earlier, and together they SHALL cover the branch from the merge base with the default branch to its head. The checks that other accounts can change SHALL be made again for every issue right before the merge. CI SHALL count once, for the last commit.
 
-When one issue does not pass, `close-stage.py run` SHALL stop at verified, SHALL NOT merge a part, and its reason SHALL name the issue or say that the chain did not end. A chain state that cannot be used SHALL stop it too, and SHALL NOT be read as a run without a chain. A decision to accept one report (`--accept-report`) SHALL be refused for a chain. When the default branch moved on during the chain, the close stage SHALL stop; no run merges it into the branch of a chain by itself. Such a run stops also because of `--review`, and a cloud session never merges; both are as for a run without a chain.
+When one issue does not pass, `close-stage.py run` SHALL stop at verified, SHALL NOT merge a part, and its reason SHALL name the issue or say that the chain did not end. A chain state that cannot be used SHALL stop it too, and so SHALL one that says that the chain did not end, whether or not an issue joined and whether or not `next` was ever asked: neither SHALL be read as a run without a chain. A decision to accept one report (`--accept-report`) SHALL be refused for a chain. When the default branch moved on during the chain, the close stage SHALL stop; no run merges it into the branch of a chain by itself. Such a run stops also because of `--review`, and a cloud session never merges; both are as for a run without a chain.
 
-The squash message SHALL have the line `Refs #a #b …` with every issue, and the result record SHALL list them. After the merge `idd-all` SHALL run `/idd-close` for each, and SHALL confirm each with `close-stage.py confirm-close --issue M --of N`. One that does not close SHALL NOT hold up the next.
+The squash message SHALL have the line `Refs #a #b …` with every issue whose run made a commit, and the result record SHALL list them. An issue without one SHALL pass the same checks, and SHALL NOT be named or closed. After the merge `idd-all` SHALL run `/idd-close` for each, and SHALL confirm each with `close-stage.py confirm-close --issue M --of N`. One that does not close SHALL NOT hold up the next.
 
 The pull request SHALL say on its `Refs` line which issues it holds, SHALL hold a table with the outcome of each, and SHALL promise a merge only when `close-stage.py chain-check` says that every issue passes. It SHALL say that a person decides when the run does not merge it, so that no rest run takes it over.
 
@@ -250,6 +251,8 @@ The pull request SHALL say on its `Refs` line which issues it holds, SHALL hold 
 | #21 passed with LOW In-scope fixes only | merged, and the rows are counted |
 | #21 has a MEDIUM In-scope fix left | stopped, names #21 |
 | #22 waits or runs still | stopped: the chain did not end |
+| `next` was never asked, or its first call stopped | stopped: the chain did not end |
+| #21 passed and made no commit | merged: `Refs #7`, and #21 is not closed |
 | a commit after the last verify | stopped |
 | a newer report of #21 has a Blocking finding | stopped, names #21 |
 | the report of #21 is about other commits | stopped, names #21 |
@@ -280,14 +283,141 @@ tests:
 
 
 ---
+### Requirement: Only text of people who can write decides what a chain solves
+
+An issue of a chain is solved, merged and closed without a person, and an epic decides which issues those are. Both SHALL therefore be read only when people who can write to the repository wrote them. For an epic, the root and a nested one alike, these are its author and the last editor of its body; for an issue, also every account that commented, bots exempt. An account that GitHub does not name, and an answer that cannot be read, SHALL count as one that cannot write. `/idd-all` SHALL NOT run a root epic that fails this. A nested epic that fails it SHALL be left out with its list not read, and an issue that fails it SHALL be left out before it runs, each with the reason. Who wrote an epic SHALL be asked after its list was read.
+
+The chain SHALL record every epic whose list it read. `close-stage.py` SHALL ask for each of them, as for each issue, whether its author and last editor can write and whether somebody else wrote on it or changed it since the run began, and SHALL ask again right before the merge. For an issue the question about somebody else SHALL reach back to the time it was filed, when the run filed it, and to the beginning of the run of the root for a child of an epic, because the chain had decided by then that it joins.
+
+An entry of an epic's list inside an HTML comment SHALL NOT be a child (capability `north-star-tracker`).
+
+#### Scenario: who decides what an epic brings in
+
+- **GIVEN** an epic #7 of this account with the children #10, an epic of this account that lists #40; #11, an epic that an account without write access wrote and that lists #50; and #12
+- **WHEN** the chain of #7 runs
+- **THEN** #40 and #12 are solved, #50 is not, and the report says of #11 who has no write access
+
+##### Example: whose text is taken
+
+| What | The chain |
+| --- | --- |
+| a nested epic whose body an account without write access edited after its list was read | stopped before the merge, names the epic |
+| a colleague writes on the nested epic during the run | stopped before the merge, names the epic |
+| a root epic whose last editor has no write access | does not run |
+| a child whose author, last editor or a commenter has no write access | left out, and the account is named |
+| a child whose body was edited, and GitHub does not name the editor | left out |
+| `- [ ] #12` inside an HTML comment of the epic | no child |
+| a colleague writes on a child that waits | stopped before the merge, names the child |
+| a colleague writes on a derived issue between its filing and its run | stopped before the merge, names it |
+
+<!-- @trace
+source: idd-457-chain-into-idd-all
+updated: 2027-01-01
+code:
+  - plugins/issue-driven-dev/scripts/chain-queue.py
+  - plugins/issue-driven-dev/scripts/lib/chainstate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/chain-outcome.sh
+  - plugins/issue-driven-dev/scripts/manifest-append.sh
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/chain-flow.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/chain/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
+-->
+
+
+---
+### Requirement: A chain belongs to one run
+
+`chain-queue.py next`, `record` and `report` SHALL take the `run_id` that `close-stage.py init` printed (`--run-id`), and SHALL refuse the chain of another run of the same root. `next` and `record` SHALL refuse a spawn manifest that belongs to another root or another run. A clone holds one manifest: when a run starts while the chain of another root in this clone has not ended, its chain SHALL be off with that reason, and the manifest SHALL stay as it is. A chain that no run with its `run_id` belongs to any more, or that nobody touched for 24 hours, has ended for this question.
+
+Which chain an issue in flight belongs to SHALL be answered only from a state whose `run_id` is the one of the recorded run of its root, and the branch that is checked out decides between several. The state that a crashed chain left SHALL NOT hide the chain that runs.
+
+#### Scenario: a chain belongs to one run
+
+- **GIVEN** a chain of #7 that has not ended
+- **WHEN** `next` or `record` is called with the `run_id` of another run, or `/idd-all #5` starts in the same clone
+- **THEN** the call exits 3 and changes nothing, and the chain of #5 is off and names #7
+
+<!-- @trace
+source: idd-457-chain-into-idd-all
+updated: 2027-01-01
+code:
+  - plugins/issue-driven-dev/scripts/chain-queue.py
+  - plugins/issue-driven-dev/scripts/lib/chainstate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/chain-outcome.sh
+  - plugins/issue-driven-dev/scripts/manifest-append.sh
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/chain-flow.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/chain/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
+-->
+
+
+---
+### Requirement: The next run of the root takes up a chain that was not merged
+
+A run that ends without a merge can leave the commits of several issues on its branch. The next `/idd-all #N` SHALL decide at `chain-queue.py start`, from what its branch holds:
+
+- It holds every commit of the earlier chain as it was, on the same branch: the run SHALL take the issues up.
+- It holds none of them and no commit names them, or all of them are on the default branch: the run SHALL begin with nothing of them and SHALL say so.
+- Anything else, and a state that cannot be read: the run SHALL stop before it does anything, SHALL say what a person can do, and SHALL delete nothing.
+
+An issue that was taken up SHALL stay on the `Refs` line and SHALL be asked at the merge as in any chain. One that was `verified` SHALL NOT run again. One that was `failed` or `open` SHALL run again after the root passed, with a verify that begins where its first run began, and what had not run yet SHALL run after it. The list of an epic SHALL be read again. An issue whose run never ended SHALL be `failed`, and the branch SHALL be withheld for it until its run is judged. With the chain off in the new run nothing more SHALL run, and the issues that were taken up stay.
+
+The verify of the root in the new run is about the whole branch, so it covers a merge of the default branch and the commits of the other issues too. An epic has no such verify: when the default branch moved on, its branch is left to a person. Every commit SHALL name the issue whose run made it, and every other commit the root.
+
+#### Scenario: a stopped chain is taken up by the next run of its root
+
+- **GIVEN** a chain of #7 with #21 that was not merged
+- **WHEN** `/idd-all #7` runs again
+- **THEN** it does what the row says
+
+##### Example: what the next run does
+
+| What the first run left | The next run |
+| --- | --- |
+| both verified, and the default branch moved on | merges it in, verifies the whole branch for #7, and merges `Refs #7 #21` |
+| #21 failed, #22 waited | #21 runs again from where it first began, then #22 |
+| the session died while #21 ran | nothing is published until #21 is judged; #21 runs again |
+| #21 failed, and the new run has `--no-chain` | nothing more runs, `Refs #7 #21`, not merged |
+| the branch was made anew from the default branch | begins with #7 alone |
+| everything was merged by hand | begins with #7 alone |
+| a commit of #21 was amended | stops, and says what to do by hand |
+| the new run adds a commit that names no issue | not merged |
+
+<!-- @trace
+source: idd-457-chain-into-idd-all
+updated: 2027-01-01
+code:
+  - plugins/issue-driven-dev/scripts/chain-queue.py
+  - plugins/issue-driven-dev/scripts/lib/chainstate.py
+  - plugins/issue-driven-dev/scripts/close-stage.py
+  - plugins/issue-driven-dev/scripts/chain-outcome.sh
+  - plugins/issue-driven-dev/scripts/manifest-append.sh
+  - plugins/issue-driven-dev/scripts/keep-commits.sh
+  - plugins/issue-driven-dev/skills/idd-all/SKILL.md
+  - plugins/issue-driven-dev/references/chain-flow.md
+tests:
+  - plugins/issue-driven-dev/scripts/tests/chain/test.sh
+  - plugins/issue-driven-dev/scripts/tests/run-route/test.sh
+-->
+
+
+---
 ### Requirement: The records of a chain belong to its root
 
-The state of a chain SHALL be one file of its root in `.claude/.idd/state/`, which git ignores. The clean-up at the end of an `--in-chain` run SHALL remove neither its run-state record, which the close stage of the root reads, nor the unattended marker. The clean-up of the root SHALL remove the state of the chain, the spawn manifest and the records of every issue in it, and SHALL keep them where it keeps the record of a run that stopped, so that the close stage can run again; the manifest is removed in both cases. A new run of the root SHALL start with nothing of an earlier chain.
+The state of a chain SHALL be one file of its root in `.claude/.idd/state/`, which git ignores. The clean-up at the end of an `--in-chain` run SHALL remove neither its run-state record, which the close stage of the root reads, nor the unattended marker. The clean-up of the root SHALL remove the state of the chain, the spawn manifest and the records of every issue in it, and SHALL keep them where it keeps the record of a run that stopped, so that the close stage can run again; the manifest is removed in both cases. When a run of the root starts, the state of a chain that holds issues and was not merged SHALL stay, with the records of its issues (requirement "The next run of the root takes up a chain that was not merged").
 
 #### Scenario: an issue of the chain ends
 
 - **WHEN** the run of #21 in the chain of #7 cleans up
-- **THEN** the record of #21 and the marker are still there, and the clean-up of #7 removes both
+- **THEN** the record of #21 and the marker are still there, and the clean-up of #7 after the merge removes both
 
 <!-- @trace
 source: idd-457-chain-into-idd-all
@@ -470,9 +600,9 @@ tests:
 ---
 ### Requirement: An open security vulnerability keeps the branch in the clone
 
-After each chained run the model that runs the chain SHALL say whether one of the Blocking, In-scope fix and Needs decision rows of the newest verify report about the commit at `HEAD` is a security vulnerability, as Phase 4 of `idd-all` judges it, and SHALL hand that answer to `chain-queue.py record` as `--security-left yes`, `no` or `unknown`. On yes, and without an answer whenever `close-stage.py gate` does not say that this commit is clean, the issue SHALL be `failed`, also with 0 Blocking rows, and SHALL be recorded in the git configuration of the clone, `branch.<branch>.iddwithheld`, whatever phase the issue body says. When `scripts/chain-outcome.sh` cannot answer, `record` SHALL write the record itself. Two runs without an answer are not recorded: the one of a meeting, and one that surely added nothing, which is a run of an issue that is no meeting where `HEAD` is still the commit the run began at, no commit of the branch names the issue, and the comments of the issue could be read and hold no verify report of this account.
+After each chained run the model that runs the chain SHALL say whether one of the Blocking, In-scope fix and Needs decision rows of the newest verify report about the commit at `HEAD` is a security vulnerability, as Phase 4 of `idd-all` judges it, and SHALL hand that answer to `chain-queue.py record` as `--security-left yes`, `no` or `unknown`. On yes, and without an answer whenever `close-stage.py gate` does not say that this commit is clean, the issue SHALL be `failed`, also with 0 Blocking rows, and SHALL be recorded in the git configuration of the clone, `branch.<branch>.iddwithheld`, whatever phase the issue body says. When `scripts/chain-outcome.sh` cannot answer, `record` SHALL write the record itself. For every answer but `no`, `record` SHALL write a record for the issue before it does anything that can stop it, on the branch the state of the chain names, whatever branch is checked out and whatever the run did to its commits; it SHALL remove that one when `scripts/chain-outcome.sh` has answered. A later verify of the same issue that is clean, leaves nothing to a person and covers the commits of all its runs removes the record of that issue. Two runs without an answer are not recorded: the one of a meeting, and one that surely added nothing, which is a run of an issue that is no meeting where `HEAD` is still the commit the run began at, no commit of the branch names the issue, and the comments of the issue could be read and hold no verify report of this account.
 
-While that record is there Phase 5 SHALL push nothing and SHALL open no pull request, also when the other issues passed. A clean verify of the root SHALL NOT remove the record of another issue. The final report SHALL name the issue, SHALL say that a security vulnerability is open or not ruled out, and SHALL say that the branch is only in this clone and how a person goes on. The commits stay on the branch.
+While that record is there Phase 5 SHALL push nothing and SHALL open no pull request, also when the other issues passed. The same SHALL hold while an issue of the chain is in flight, that is its outcome was never recorded, and while the state of the chain cannot be read, until a person who checked the commits says that they may be published. A clean verify of the root SHALL NOT remove the record of another issue. The final report SHALL name the issue, SHALL say that a security vulnerability is open or not ruled out, and SHALL say that the branch is only in this clone and how a person goes on. The commits stay on the branch.
 
 #### Scenario: a security vulnerability is left
 
@@ -501,6 +631,23 @@ While that record is there Phase 5 SHALL push nothing and SHALL open no pull req
 | `implemented` | no new commit and no report, and the branch has a commit of the issue | yes |
 | `verified` | a report about `HEAD` that is clean | no |
 | any | `chain-outcome.sh` does not run | yes |
+
+#### Scenario: the answer about security cannot be lost
+
+- **GIVEN** a chain of #7 in which #21 ran
+- **WHEN** its run ended as the row says
+- **THEN** Phase 5 publishes only when the row says so
+
+##### Example: when the branch stays in the clone
+
+| How the run of #21 ended | The answer | Published |
+| --- | --- | --- |
+| it rewrote the branch | yes, or unknown | no |
+| `record` was called with another branch checked out, and stopped | yes, or unknown | no |
+| its outcome was never recorded | none | no |
+| verified, with a clean report about `HEAD` | unknown | yes |
+| verified, with a clean report about `HEAD` | no | yes |
+| the state of the chain is damaged | none | no |
 
 <!-- @trace
 source: idd-457-chain-into-idd-all
