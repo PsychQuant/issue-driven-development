@@ -9,7 +9,7 @@
 #   delta-check  what an archive would drop or not apply, found while the change is still open (#557, #617)
 #   archive-settle  the main specs hold what the change said (#557, #617); a capability left without a
 #                requirement is removed (#664); the trace blocks name only files of the issue (#678); those of
-#                earlier changes are put back (#913)
+#                earlier changes are put back (#913); every added or modified requirement has one (#915)
 #   the contract's Implementation Complete carries the checklist (#551)
 #
 # Fixture specs use the made-up capability `cap`, so the markers inside them never name a real Example.
@@ -379,11 +379,18 @@ tr_() { # files under code:, one per argument → the block Spectra writes
   local x; printf '\n<!-- @trace\nsource: idd-7-x\nupdated: 2026-01-02\ncode:\n'; for x in "$@"; do printf '  - %s\n' "$x"; done; printf -- '-->\n'
 }
 listed() { sed -n 's/^  - //p' "$R/openspec/specs/cap/spec.md" | paste -s -d ' ' -; }
+add() { echo x > "$R/$1"; git -C "$R" add -- "$1"; git -C "$R" commit -qm "$2"; }   # file message → a commit of that file only
+block_of() { # change → its trace block in the main spec
+  awk -v s="source: $1" '/^<!-- @trace$/ {b = ""; on = 0} {b = b $0 "\n"} $0 == s {on = 1} /^-->$/ && on {printf "%s", b; on = 0}' "$R/openspec/specs/cap/spec.md"
+}
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; { tr_ a.py mail/private.md base.txt; } >> "$R/openspec/specs/cap/spec.md"; mkdir "$R/mail"; echo x > "$R/mail/private.md"; settle
 assert_eq "an untracked file and one of another commit go, the issue's file stays" "a.py" "$(listed)"
 assert_eq "… and are named" "base.txt,mail/private.md" "$(f '.untraced | join(",")')"
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md >> "$R/openspec/specs/cap/spec.md"; settle
 assert_eq "nothing would be left: the issue's own files are listed" "a.py" "$(listed)"
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md >> "$R/openspec/specs/cap/spec.md"
+add gone.py "more work (#7)"; git -C "$R" rm -q gone.py; git -C "$R" commit -qm "less work (#7)"; settle
+assert_eq "… without a file that a later commit deleted" "a.py" "$(listed)"
 arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md base.txt >> "$R/openspec/specs/cap/spec.md"; git -C "$R" commit -q --amend -m "work without a number"; settle
 assert_eq "no commit names the issue: tracked files stay" "base.txt" "$(listed)"
 old7() { # a repository whose origin/main has an old commit of its own that names #7, for another issue
@@ -395,8 +402,8 @@ old7() { # a repository whose origin/main has an old commit of its own that name
 }
 old7 refs/remotes/origin/main "work (#7)"; settle; assert_eq "an old commit on the default branch names the same number: not this work" "a.py" "$(listed)"
 old7 "" "work (o/issues#7)"; cfg '{"github_repo": "o/issues"}'; settle; assert_eq "no remote, the issue named with its repository: a bare number does not count" "a.py" "$(listed)"
-arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(cat "$R/openspec/specs/cap/spec.md")"; settle
-assert_eq "the block of another change is left alone" "$BEFORE" "$(cat "$R/openspec/specs/cap/spec.md")"
+arch "## ADDED Requirements\n\n$REQ_B" "$P0$REQ_A" "$P0$REQ_A\n$REQ_B"; tr_ mail/private.md | sed 's/idd-7-x/idd-6-y/' >> "$R/openspec/specs/cap/spec.md"; BEFORE="$(block_of idd-6-y)"; settle
+assert_eq "the block of another change is left alone" "$BEFORE|mail/private.md" "$(block_of idd-6-y)|$(block_of idd-6-y | sed -n 's/^  - //p')"
 
 echo "spec-stage: the trace blocks of earlier changes stay (#913)"
 # spectra-scenario: spec-on-every-issue / a later change modifies a requirement that has a block / which trace blocks come back after the archive
@@ -413,7 +420,7 @@ OLD1="$(bl idd-1-x one.py)"; OLD2="$(bl idd-2-y two.py)"; OWN='<!-- @trace\nsour
 HA="$P0$REQ_A"; MORE='### Requirement: Alpha\n\nIt SHALL do more.\n'; MOD="## MODIFIED Requirements\n\n$MORE"; END="\n---\n$REQ_B"
 MOVE="## RENAMED Requirements\n\n- FROM: ### Requirement: Alpha\n  TO: ### Requirement: Omega\n"; OMEGA='### Requirement: Omega\n\nIt SHALL.\n'
 back "modified, its block is gone" "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE$END" Alpha idd-1-x
-assert_eq "… byte for byte" "$(printf '%b' "$OLD1")" "$(awk '/^<!-- @trace$/{b = ""} {b = b $0 "\n"} /^-->$/ && b ~ /\nsource: idd-1-x\n/ {printf "%s", b}' "$(CAP)")"
+assert_eq "… byte for byte" "$(printf '%b' "$OLD1")" "$(block_of idd-1-x)"
 assert_eq "… Beta was not touched" "" "$(older Beta)"
 arch "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE$END"; settle; assert_eq "… and the answer names the requirement" "cap / Alpha" "$(f '.trace_written | join(",")')"
 back "modified, only the block of this change" "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE\n\n$OWN\n$END" Alpha idd-1-x
@@ -430,6 +437,41 @@ back "a block only inside a code fence" "$MOD" "$HA\n\`\`\`\n$OLD1\n\`\`\`\n$END
 assert_grep "the contract says what trace_written names" '`trace_written`' "$S5C"
 CR="$P0$MORE$END"; back "lines that end in a carriage return and a line feed" "$MOD" "${HA//\\n/\\r\\n}\r\n\r\n${OLD1//\\n/\\r\\n}\r\n${END//\\n/\\r\\n}" "${CR//\\n/\\r\\n}" Alpha idd-1-x
 
+echo "spec-stage: a requirement of the change gets a trace block (#915)"
+# spectra-scenario: spec-on-every-issue / the work was committed before the archive / which requirements get a trace block of the change
+own() { # requirement → the files listed by its trace block of this change; "none" without such a block, "empty" when it lists nothing
+  awk -v r="### Requirement: $1" '$0 == r {on = 1; next} /^### /{on = 0} on && $0 == "source: idd-7-x" {n++; mine = 1} /^-->$/ {mine = 0}
+    on && mine && /^  - / {l = l (l == "" ? "" : " ") substr($0, 5)} END {if (n > 1) print n " blocks"; else if (!n) print "none"; else print (l == "" ? "empty" : l)}' "$(CAP)"
+}
+says() { printf '%s|%s|%s|%s' "$(f .status)" "$RC" "$(f '.trace_written | join(",")')" "$(f '.trace_missing | join(",")')"; }
+ADD="## ADDED Requirements\n\n$REQ_B"; BOTH="$P0$REQ_A\n---\n$REQ_B"
+arch "$ADD" "$P0$REQ_A" "$BOTH"; settle; assert_eq "added: a block with the issue's file, and the answer names it" "a.py|ok|0|cap / Beta|" "$(own Beta)|$(says)"
+assert_eq "… the whole spec: the day is the one of the archive directory" "$(printf '%b' "$BOTH\n\n$OWN\n")" "$(cat "$(CAP)")"
+cp "$(CAP)" "$W/once.md"; settle; assert_eq "… a second run writes nothing" "ok|0|||same" "$(says)|$(cmp -s "$W/once.md" "$(CAP)" && echo same)"
+arch "$MOD" "$HA$END" "$P0$MORE$END"; settle; assert_eq "modified: the same" "a.py|ok|0|cap / Alpha|" "$(own Alpha)|$(says)"
+assert_eq "… a requirement that is not in the change gets none" "none" "$(own Beta)"
+arch "$MOD" "$HA\n\n$OLD1\n$END" "$P0$MORE$END"; settle; assert_eq "… behind the block of an earlier change" "$(printf '%b' "$P0$MORE\n\n$OLD1\n\n\n$OWN\n$END")" "$(cat "$(CAP)")"
+arch "$MOVE" "$HA$END" "$P0$OMEGA$END"; settle; assert_eq "only renamed: none" "none|ok|0||" "$(own Omega)|$(says)"
+arch "$MOVE\n${MOD/Alpha/Omega}" "$HA$END" "$P0${MORE/Alpha/Omega}$END"; settle; assert_eq "renamed and modified: one" "a.py|ok|0|cap / Omega|" "$(own Omega)|$(says)"
+arch "$ADD" "$P0$REQ_A" "$BOTH"; git -C "$R" commit -q --amend -m "work without a number"; cp "$(CAP)" "$W/once.md"; settle
+assert_eq "no commit names the issue: no block, and the answer names the requirement" "ok|0||cap / Beta|same" "$(says)|$(cmp -s "$W/once.md" "$(CAP)" && echo same)"
+git -C "$R" commit -q --amend -m "work (#7)"; settle; assert_eq "… a later run writes it once a commit does" "a.py|ok|0|cap / Beta|" "$(own Beta)|$(says)"
+spec_only() { # main spec after the archive → the commits of the issue changed only specs
+  arch "$ADD" "$P0$REQ_A" "$1"; git -C "$R" commit -q --amend -m "work without a number"
+  mkdir -p "$R/openspec/specs/else"; echo x > "$R/openspec/specs/else/spec.md"; git -C "$R" add openspec/specs/else; git -C "$R" commit -qm "a spec (#7)"
+}
+spec_only "$BOTH"; settle; assert_eq "its commits changed only specs: no block" "none|ok|0||cap / Beta" "$(own Beta)|$(says)"
+spec_only "$BOTH\n\n${OWN/a.py/base.txt}\n"; settle; assert_eq "… a block that is left without a file is named too" "empty|ok|0||cap / Beta" "$(own Beta)|$(says)"
+add new.py "code (#7)"; settle; assert_eq "… and a later run puts the files into it" "new.py|ok|0||" "$(own Beta)|$(says)"
+arch "$ADD" "$P0$REQ_A" "$BOTH"; add old.py "older work"; add gone.py "older work"
+git -C "$R" mv old.py new.py; git -C "$R" rm -q gone.py; git -C "$R" commit -qm "more work (#7)"; settle
+assert_eq "a deleted and a renamed file: what git tracks now" "a.py new.py|ok" "$(own Beta)|$(f .status)"
+arch "$ADD" "$P0$REQ_A" "$BOTH"; BLOB=$(echo x | git -C "$R" hash-object -w --stdin)
+{ printf '100644 %s\tb\377d.py\0' "$BLOB"; printf '100644 %s\tx-->.py\0' "$BLOB"; printf '100644 %s\tx\ny.py\0' "$BLOB"; } | git -C "$R" update-index -z --index-info; git -C "$R" commit -qm "names (#7)"
+git -C "$R" ls-files -z | git -C "$R" update-index -z --skip-worktree --stdin; settle
+assert_eq "names that are not UTF-8, hold --> or a line end: left out" "a.py|ok|0|cap / Beta|" "$(own Beta)|$(says)"
+assert_grep "the contract prints what trace_missing names" '`trace_missing`' "$S5C"
+
 echo "spec-stage: what the archive changes outside the change (#789)"
 # spec-example: spec-on-every-issue / what archive-settle does with files outside the change
 DLT="## ADDED Requirements\n\n$REQ_B"; AFTER="$P0$REQ_A\n$REQ_B"
@@ -445,7 +487,7 @@ ign "a\n" 'a\nmine\n'; assert_eq "a change of one's own: left alone and named" "
 ign "a\nb" 'a\nb\n'; assert_eq "only the newline at the end changed: left alone" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
 ign "a\nopenspec/.vector-search.db\nb\n" 'a\nb\n'; assert_eq "a rule without the star was taken out: left alone" "|.gitignore" "$(f '.restored | join(",")')|$(f '.outside | join(",")')"
 arch "$DLT" "$P0$REQ_A" "${AFTER%'\n'}"; settle; assert_eq "the main spec lost the newline at its end: put back" "0a" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
-arch "$DLT" "${P0}${REQ_A%'\n'}" "${AFTER%'\n'}"; settle; assert_eq "it had none at HEAD: left as it is" "2e" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
+arch "$DLT" "${P0}${REQ_A%'\n'}" "${AFTER%'\n'}"; settle; assert_eq "it had none at HEAD: none is added" "3e" "$(tail -c 1 "$R/openspec/specs/cap/spec.md" | od -An -tx1 | tr -d ' ')"
 arch "$DLT" "$P0$REQ_A" "$AFTER"; mkdir -p "$R/openspec/changes/idd-8-other" "$R/openspec/specs/else" "$R/mail"
 echo x > "$R/openspec/changes/idd-8-other/proposal.md"; echo x > "$R/openspec/specs/else/spec.md"; echo x > "$R/mail/m.md"; echo more >> "$R/a.py"; settle
 assert_eq "other work in the tree is named" "a.py,mail/m.md,openspec/changes/idd-8-other/proposal.md,openspec/specs/else/spec.md" "$(f '.outside | join(",")')"

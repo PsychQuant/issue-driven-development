@@ -192,6 +192,8 @@ three = f"{delta}\n## ADDED Requirements\n\n{beta}\n## RENAMED Requirements\n\n-
 after = SPEC.split("### Requirement: Alpha")[0] + delta.split("\n\n", 1)[1] + "\n---\n" + SPEC.split("---\n")[1].replace("中文 \x1c", "改名")
 case("archive-settle-traces", *settled, commits=[("a", {"openspec/specs/cap/spec.md": before}), ("b (#7)", {"a.py": "1"})],
      files={archive + "specs/cap/spec.md": three, "openspec/specs/cap/spec.md": f"{after}\n---\n{beta}"})
+case("archive-settle-no-commit", *settled, commits=[start, ("b", {"a.py": "1"})], files={
+    archive + "specs/cap/spec.md": settle, "openspec/specs/cap/spec.md": SPEC + "\n" + TRACE + "\n"})
 case("archive-settle-mismatch", *settled, commits=[start], files={archive + "specs/cap/spec.md": delta})
 case("archive-settle-none", *settled, commits=[start])
 

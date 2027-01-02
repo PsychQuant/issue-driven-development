@@ -499,6 +499,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now compares with the last commit and puts them back, also when the requirement got a new name, and names the
   requirements under `trace_written`. Blocks that were lost before this version are not looked up in the history.
   Change `idd-913-put-back-trace-blocks`.
+- **A new or changed requirement gets a trace block although the work was committed before the archive (#915).** Spectra
+  writes none when the working tree is clean, which is the normal case in IDD, and the answer was `ok` without a word.
+  `archive-settle` now writes it, with the files that the issue's commits changed and git still tracks, and names the
+  requirement under `trace_written`. `trace_missing` names the requirements for which there is no file to list, because no
+  commit names the issue or its commits changed only specs; the run prints it and goes on. A list that held nothing of the
+  issue is filled with the same files, so a deleted file is no longer among them, and a file name that is not UTF-8 no
+  longer ends the program and leaves an empty spec. Requirements that have no block today get none until a change touches
+  them. Change `idd-915-write-missing-trace-blocks`.
 - **A verify round with no Blocking finding and an In-scope fix above LOW is a FAIL, and the check says so (#891).** Which
   verdict to write was left to the session, and both were posted. With PASS, a round that still had something to fix got the
   `idd-<N>-verified` tag. `idd-verify` now names the verdict, and `verify-round.py check` refuses a report that says PASS and

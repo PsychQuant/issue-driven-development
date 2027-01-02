@@ -122,22 +122,25 @@ file) and exits with a fixed code. A usage error prints to stderr and exits 64.
       are: a `No executable check:` line under an Example, an Example title used twice or empty (#657). It changes nothing.
       {"status": ok|fix|error, "fix": [{"file": "...", "what": "..."}], "reason": "..."}   exit 0, 1, 2
 
-  archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678, #913)
+  archive-settle --cwd <dir> --change <name> --issue <N>                        (#557, #617, #664, #678, #913, #915)
       After `spectra archive <name>`, before its commit: do the main specs hold what the change said? mismatch,
       with nothing written, when the text of a `##` section of a delta, or of the main spec at HEAD, is not in the
       main spec, when an added or modified requirement is not there with the text of the delta, or a rename or a
       removal did not happen. Otherwise: a main spec that this change left without any requirement is removed
       (with its directory when that is empty; a `.gitkeep` keeps an empty specs/), and the trace blocks of this
       change keep only files changed by the commits that name the issue and are not on the remote's default
-      branch (tracked files when no commit names it; the issue's own files when none of the listed ones is left).
+      branch (tracked files when no commit names it; the issue's own files, those git still tracks, when none of the
+      listed ones is left).
       A requirement that the change modified or renamed gets back the trace blocks of earlier changes that it had at HEAD
       and lost in the archive, in front of the block of this change. An added one gets none, also under a name that was
-      used before. `trace_written` names the requirements that got a block, as `<capability> / <requirement>`.
+      used before. An added or modified requirement without a block of this change gets one that lists the issue's own
+      files. `trace_written` names the requirements that got a block, as `<capability> / <requirement>`, `trace_missing`
+      the added and modified ones whose block is not there or lists nothing, because there is no file to list.
       `.gitignore` is put back when the only change since HEAD is that Spectra took its own line out of it, and so is
       the newline at the end of a main spec (#789). `commit` lists the paths that belong to this archive, for `git add`;
       `outside` every other path git reports: work of somebody else, or something else the archive touched.
-      {"status": ok, "removed": [...], "untraced": [...], "trace_written": [...], "restored": [...], "commit": [...],
-       "outside": [...]}   exit 0
+      {"status": ok, "removed": [...], "untraced": [...], "trace_written": [...], "trace_missing": [...],
+       "restored": [...], "commit": [...], "outside": [...]}   exit 0
       {"status": mismatch, "mismatch": ["..."]}   exit 1
       {"status": error, "reason": "..."}   exit 2
 
@@ -1571,8 +1574,9 @@ def issue_files(top, n):
     return files if ids else None
 
 
-def retrace(text, name, mine, tracked, sd):
-    """The text with this change's trace blocks naming only files of the issue, and the paths taken out."""
+def retrace(text, name, mine, tracked, files):
+    """The text with this change's trace blocks naming only files of the issue, and the paths taken out. files: what a
+    block lists when none of its paths is left."""
     dropped = set()
 
     def one(m):
@@ -1581,16 +1585,18 @@ def retrace(text, name, mine, tracked, sd):
             return m.group(0)
         paths = [l[4:] for l in lines if l.startswith("  - ")]
         out = [p for p in paths if p not in (tracked if mine is None else mine)]
-        if not out:
+        if paths and not out:
             return m.group(0)
         dropped.update(out)
         kept = [l for l in lines if not (l.startswith("  - ") and l[4:] in out)]
         if len(out) == len(paths):   # nothing is left: name the files the issue did change
-            kept = [l for l in kept if l not in ("code:", "tests:")] + ["code:"] + [
-                f"  - {p}" for p in sorted(mine or ()) if not p.startswith(sd + "/")]
+            kept = [l for l in kept if l not in ("code:", "tests:")] + ["code:"] + [f"  - {p}" for p in files]
         kept = [l for i, l in enumerate(kept) if l not in ("code:", "tests:") or kept[i + 1:i + 2] and kept[i + 1].startswith("  - ")]
         return "<!-- @trace\n" + "\n".join(kept) + "\n-->"
     return TRACE_RE.sub(one, text), dropped
+
+
+NOT_LISTED_RE = re.compile("-->|[\n\r\ud800-\udfff]")   # a path that would end the comment or its line, or is not UTF-8
 
 
 def trace_blocks(lines):
@@ -1625,21 +1631,29 @@ def put_traces(text, blocks, source):
     return "".join(a + b for a, b in zip(lines, ends))
 
 
-def settle_traces(text, head, delta, name):
-    """(the text in which every modified or renamed requirement has the trace blocks that earlier changes left at HEAD
-    (#913), the requirements that got one back). An added requirement is new, also under a name that was used before."""
+def settle_traces(text, head, delta, name, day, files):
+    """(the text, the requirements that got a trace block, the added or modified ones without a file in theirs).
+
+    A modified or renamed requirement gets back the blocks that earlier changes left at HEAD (#913); an added one is new,
+    also under a name that was used before. An added or modified one gets a block of this change that lists files, when the
+    archive wrote none (#915): Spectra writes none when the work was committed before."""
     now, before, source = requirements(text), requirements(head), f"source: {name}"
     new_of, old_of = dict(delta.renames), {new: old for old, new in delta.renames}
-    written = {}
-    for n in dict.fromkeys([n if n in now else new_of[n] for n in delta.names["MODIFIED"]] + list(old_of)):
-        was = old_of.get(n, n)
-        if n in delta.names["ADDED"] or was not in before:
-            continue
-        has = {s for s, _ in trace_blocks(now[n][1])} | {source}
-        gone = [b for s, b in trace_blocks(before[was][1]) if s not in has]
-        if gone:
-            written[n] = gone
-    return put_traces(text, written, source), list(written)
+    own = "\n".join(["<!-- @trace", source, f"updated: {day}", "code:"] + [f"  - {p}" for p in files] + ["-->"])
+    changed = [n if n in now else new_of[n] for op in ("ADDED", "MODIFIED") for n in delta.names[op]]
+    written, missing = {}, []
+    for n in dict.fromkeys(changed + list(old_of)):
+        was, has, new = old_of.get(n, n), trace_blocks(now[n][1]), []
+        if n not in delta.names["ADDED"] and was in before:
+            new = [b for s, b in trace_blocks(before[was][1]) if s != source and s not in dict(has)]
+        mine = [b for s, b in has if s == source]
+        if n in changed and files and not mine:
+            new.append(own)
+        elif n in changed and not files and not any("\n  - " in b for b in mine):
+            missing.append(n)
+        if new:
+            written[n] = new
+    return put_traces(text, written, source), list(written), missing
 
 
 VECTOR_LINE_RE = re.compile(rb"\.vector-search\.db\*\s*$")
@@ -1699,7 +1713,8 @@ def cmd_archive_settle(argv):
             return emit({"status": "mismatch", "mismatch": mismatch}, 1)
         mine = issue_files(top, a["--issue"])
         tracked = {os.fsdecode(x) for x in git(top, "ls-files", "-z").stdout.split(b"\0") if x}
-        removed, untraced, written = [], set(), []
+        files = [p for p in sorted((mine or set()) & tracked) if not p.startswith(sd + "/") and not NOT_LISTED_RE.search(p)]
+        removed, untraced, written, missing = [], set(), [], []
         for rel, cap, main, delta, head in mains:
             full = os.path.join(top, rel)
             if delta.names["REMOVED"] and not requirements(main):
@@ -1712,19 +1727,21 @@ def cmd_archive_settle(argv):
                     with open(os.path.join(specs, ".gitkeep"), "wb"):
                         pass
                 continue
-            text, dropped = retrace(main, name, mine, tracked, sd)
-            text, got = settle_traces(text, head, delta, name)
+            text, dropped = retrace(main, name, mine, tracked, files)
+            text, got, without = settle_traces(text, head, delta, name, hits[0][:10], files)
             written += [f"{cap} / {n}" for n in got]
+            missing += [f"{cap} / {n}" for n in without]
             if head.endswith("\n") and not text.endswith("\n"):   # Spectra drops the one at the end (#789)
                 text += "\n"
             if text != main:
+                data = text.encode("utf-8")   # before the file is opened: a failure leaves the spec as it is
                 with open(full, "wb") as fh:
-                    fh.write(text.encode("utf-8"))
+                    fh.write(data)
                 untraced |= dropped
         restored = put_back_ignore_lines(top)
         paths, outside = archive_paths(top, sd, name, hits[0], caps)
         return emit({"status": "ok", "removed": removed, "untraced": sorted(untraced), "trace_written": written,
-                     "restored": restored, "commit": paths, "outside": outside}, 0)
+                     "trace_missing": missing, "restored": restored, "commit": paths, "outside": outside}, 0)
     except (Fail, OSError, UnicodeDecodeError) as exc:
         return emit({"status": "error", "reason": str(exc)}, 2)
 
